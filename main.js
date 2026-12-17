@@ -1,0 +1,631 @@
+import {
+  canPickFolder,
+  canWatch,
+  droppedFiles,
+  fileInFolder,
+  isSameFile,
+  onLaunchFiles,
+  pathInFolder,
+  pickFiles,
+  pickFolder,
+  readText,
+} from "./backend.js";
+import { isExternalHref, isMarkdownName, resolveRelative, safeDecode, splitFrontMatter } from "./paths.js";
+import { renderMarkdown } from "./vendor/render.js";
+
+const APP_NAME = "Karui MD";
+const WATCH_MS = 1000;
+
+const $ = (id) => document.getElementById(id);
+const tabsEl = $("tabs");
+const docsEl = $("docs");
+const emptyEl = $("empty");
+const tocEl = $("toc");
+const tocListEl = $("tocList");
+const tocBtn = $("tocBtn");
+const themeBtn = $("themeBtn");
+const folderBtn = $("folderBtn");
+const toastEl = $("toast");
+
+const tabs = [];
+let activeTab = null;
+
+// ---- 設定（明るさ・目次）----
+
+const prefs = {
+  get theme() {
+    return localStorage.getItem("karuimd.theme") === "dark" ? "dark" : "light";
+  },
+  set theme(v) {
+    localStorage.setItem("karuimd.theme", v);
+  },
+  get showToc() {
+    return localStorage.getItem("karuimd.toc") !== "off";
+  },
+  set showToc(v) {
+    localStorage.setItem("karuimd.toc", v ? "on" : "off");
+  },
+};
+
+function applyTheme() {
+  const theme = prefs.theme;
+  document.documentElement.dataset.theme = theme;
+  themeBtn.textContent = theme === "dark" ? "ライト" : "ダーク";
+  if (activeTab) drawDiagrams(activeTab);
+}
+
+function applyTocVisibility() {
+  const show = prefs.showToc;
+  tocEl.hidden = !show;
+  tocBtn.setAttribute("aria-pressed", String(show));
+}
+
+// ---- トースト ----
+
+let toastTimer = 0;
+function toast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.add("is-shown");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("is-shown"), 3500);
+}
+
+// ---- 本文 ----
+
+function frontMatterBox(front) {
+  const box = document.createElement("details");
+  box.className = "front-matter";
+  const summary = document.createElement("summary");
+  summary.textContent = "ファイルの情報";
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.textContent = front;
+  pre.append(code);
+  box.append(summary, pre);
+  return box;
+}
+
+/** 表示中の見出しと、その見出しの画面上の位置。描き直したあと同じ場所へ戻すのに使う。 */
+function scrollAnchor(tab) {
+  const top = tab.docEl.getBoundingClientRect().top;
+  let found = null;
+  for (const h of tab.mdEl?.querySelectorAll("h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]") ?? []) {
+    if (h.getBoundingClientRect().top - top > 40) break;
+    found = h;
+  }
+  return found ? { id: found.id, offset: found.getBoundingClientRect().top - top } : null;
+}
+
+function restoreScroll(tab, anchor, scrollTop) {
+  if (!anchor) {
+    tab.docEl.scrollTop = scrollTop;
+    return;
+  }
+  const h = findById(tab, anchor.id);
+  if (!h) {
+    tab.docEl.scrollTop = scrollTop;
+    return;
+  }
+  const top = tab.docEl.getBoundingClientRect().top;
+  tab.docEl.scrollTop += h.getBoundingClientRect().top - top - anchor.offset;
+}
+
+/** 見出しの id はタブをまたいで重なりうるので、文書全体ではなくそのタブの本文の中だけで探す。 */
+function findById(tab, id) {
+  if (!tab.mdEl || !id) return null;
+  return tab.mdEl.querySelector(`[id="${CSS.escape(id)}"]`);
+}
+
+function renderDoc(tab, text) {
+  const isRedraw = Boolean(tab.mdEl);
+  const anchor = isRedraw && !tab.docEl.hidden ? scrollAnchor(tab) : null;
+  const scrollTop = tab.docEl.scrollTop;
+
+  const { front, body } = splitFrontMatter(text);
+  const md = document.createElement("article");
+  md.className = "md";
+  if (front !== null) md.append(frontMatterBox(front));
+  const content = renderMarkdown(body);
+
+  for (const url of tab.blobUrls) URL.revokeObjectURL(url);
+  tab.blobUrls = [];
+  tab.needsFolder = false;
+  // 画面の文書へ移す前に差し替える。移した時点で画像の読み込みが始まるため
+  prepareLinks(tab, content);
+  prepareImages(tab, content);
+  prepareDiagrams(content);
+  md.append(content);
+
+  tab.text = text;
+  tab.diagramTheme = null;
+  if (tab.mdEl) tab.mdEl.replaceWith(md);
+  else tab.docEl.append(md);
+  tab.mdEl = md;
+
+  if (isRedraw && !tab.docEl.hidden) restoreScroll(tab, anchor, scrollTop);
+  if (tab === activeTab) {
+    renderToc();
+    drawDiagrams(tab);
+    updateFolderButton();
+  }
+}
+
+function prepareLinks(tab, md) {
+  for (const a of md.querySelectorAll("a[href]")) {
+    const href = a.getAttribute("href");
+    if (href.startsWith("#") || isExternalHref(href)) continue;
+    const target = resolveRelative(tab.basePath ?? [tab.name], href);
+    if (!target) {
+      a.classList.add("is-unavailable");
+      continue;
+    }
+    if (!tab.dir) tab.needsFolder = true;
+  }
+}
+
+function prepareImages(tab, md) {
+  for (const img of md.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "";
+    if (/^(https:|data:|blob:)/i.test(src)) continue;
+    const target = resolveRelative(tab.basePath ?? [tab.name], src);
+    if (!target || !tab.dir) {
+      if (target) tab.needsFolder = true;
+      img.replaceWith(missingImage(img, src));
+      continue;
+    }
+    // 相対のままだとアプリの置き場所へ取りに行ってしまうので、フォルダから読むまで外しておく
+    img.removeAttribute("src");
+    img.removeAttribute("srcset");
+    loadFolderImage(tab, img, target.path);
+  }
+}
+
+function missingImage(img, src) {
+  const span = document.createElement("span");
+  span.className = "img-missing";
+  const name = img.getAttribute("alt") || src.split("/").pop() || "画像";
+  span.textContent = `画像: ${name}`;
+  return span;
+}
+
+async function loadFolderImage(tab, img, path) {
+  try {
+    const handle = await fileInFolder(tab.dir, path);
+    const file = await handle.getFile();
+    const url = URL.createObjectURL(file);
+    tab.blobUrls.push(url);
+    img.src = url;
+  } catch {
+    img.replaceWith(missingImage(img, path.join("/")));
+  }
+}
+
+// ---- Mermaid の図 ----
+
+function prepareDiagrams(md) {
+  for (const pre of md.querySelectorAll("pre.mermaid-block")) {
+    const fig = document.createElement("figure");
+    fig.className = "mermaid-figure";
+    fig.dataset.src = pre.textContent;
+    fig.textContent = "図を描いています…";
+    pre.replaceWith(fig);
+  }
+}
+
+let mermaidLoading = null;
+function loadMermaid() {
+  mermaidLoading ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "vendor/mermaid.min.js";
+    s.onload = () => resolve(window.mermaid);
+    s.onerror = () => {
+      mermaidLoading = null;
+      reject(new Error("Mermaid を読み込めませんでした"));
+    };
+    document.head.append(s);
+  });
+  return mermaidLoading;
+}
+
+let diagramSeq = 0;
+/** 図は表示中のタブでだけ描く。隠れた箱の中では寸法が 0 になり崩れるため。 */
+async function drawDiagrams(tab) {
+  const figs = [...(tab.mdEl?.querySelectorAll("figure.mermaid-figure") ?? [])];
+  const theme = prefs.theme;
+  if (!figs.length || tab.docEl.hidden || tab.diagramTheme === theme) return;
+  tab.diagramTheme = theme;
+  const mdEl = tab.mdEl;
+  let mermaid;
+  try {
+    mermaid = await loadMermaid();
+  } catch (err) {
+    for (const fig of figs) showDiagramError(fig, err.message);
+    return;
+  }
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: theme === "dark" ? "dark" : "default",
+    fontFamily: getComputedStyle(document.body).fontFamily,
+  });
+  for (const fig of figs) {
+    if (tab.mdEl !== mdEl || tab.diagramTheme !== theme) return;
+    const id = `karui-mermaid-${++diagramSeq}`;
+    try {
+      const { svg } = await mermaid.render(id, fig.dataset.src);
+      if (tab.mdEl !== mdEl || tab.diagramTheme !== theme) return;
+      fig.innerHTML = svg;
+    } catch (err) {
+      document.getElementById(`d${id}`)?.remove();
+      document.getElementById(id)?.remove();
+      showDiagramError(fig, err?.message ?? String(err));
+    }
+  }
+}
+
+function showDiagramError(fig, message) {
+  const box = document.createElement("div");
+  box.className = "mermaid-error";
+  box.textContent = `図を描けませんでした: ${message}`;
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.textContent = fig.dataset.src;
+  pre.append(code);
+  fig.replaceChildren(box, pre);
+}
+
+// ---- 目次 ----
+
+function renderToc() {
+  tocListEl.replaceChildren();
+  const tab = activeTab;
+  if (!tab?.mdEl) return;
+  const heads = [...tab.mdEl.querySelectorAll("h1[id],h2[id],h3[id]")];
+  if (!heads.length) {
+    const p = document.createElement("li");
+    p.className = "toc-empty";
+    p.textContent = "見出しがありません";
+    tocListEl.append(p);
+    return;
+  }
+  const top = Math.min(...heads.map((h) => Number(h.tagName[1])));
+  for (const h of heads) {
+    const li = document.createElement("li");
+    li.className = `lv${Number(h.tagName[1]) - top + 1}`;
+    const a = document.createElement("a");
+    a.href = `#${h.id}`;
+    a.dataset.id = h.id;
+    a.textContent = h.textContent;
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      scrollToId(tab, h.id);
+    });
+    li.append(a);
+    tocListEl.append(li);
+  }
+  markCurrentHeading();
+}
+
+function markCurrentHeading() {
+  const tab = activeTab;
+  if (!tab?.mdEl) return;
+  const current = scrollAnchor(tab)?.id;
+  let currentLink = null;
+  for (const a of tocListEl.querySelectorAll("a")) {
+    const on = a.dataset.id === current;
+    a.classList.toggle("is-current", on);
+    if (on) currentLink = a;
+  }
+  currentLink?.scrollIntoView({ block: "nearest" });
+}
+
+function scrollToId(tab, id) {
+  const el = findById(tab, id);
+  if (el) el.scrollIntoView({ block: "start" });
+  else toast(`見出しが見つかりません: ${id}`);
+}
+
+// ---- フォルダ ----
+
+function updateFolderButton() {
+  folderBtn.hidden = !(activeTab?.needsFolder && canPickFolder() && canWatch(activeTab.item));
+}
+
+async function readFolder() {
+  const tab = activeTab;
+  if (!tab) return;
+  let dir;
+  try {
+    dir = await pickFolder(tab.item);
+  } catch (err) {
+    console.error(err);
+    toast("フォルダを開けませんでした");
+    return;
+  }
+  if (!dir) return;
+  const path = await pathInFolder(dir, tab.item);
+  if (!path) {
+    toast("開いているファイルが入っているフォルダを選んでください");
+    return;
+  }
+  // 同じフォルダの中にあるほかのタブにも使う。許可はこの窓を閉じるまで（どこにも残さない）
+  for (const t of tabs) {
+    if (t.dir) continue;
+    const p = t === tab ? path : await pathInFolder(dir, t.item);
+    if (!p) continue;
+    t.dir = dir;
+    t.basePath = p;
+    renderDoc(t, t.text);
+  }
+}
+
+// ---- リンク ----
+
+/** 本文のリンクは全部ここで受ける。放っておくとアプリの画面ごと移ってタブが消えるため。 */
+async function onDocClick(e) {
+  const a = e.target.closest?.(".md a[href]");
+  if (!a) return;
+  e.preventDefault();
+  const tab = activeTab;
+  if (!tab) return;
+  const href = a.getAttribute("href");
+  if (href.startsWith("#")) {
+    scrollToId(tab, safeDecode(href.slice(1)));
+    return;
+  }
+  if (isExternalHref(href)) {
+    window.open(href, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const target = resolveRelative(tab.basePath ?? [tab.name], href);
+  if (!target) {
+    toast("このリンクは開けません");
+    return;
+  }
+  const name = target.path[target.path.length - 1];
+  if (!isMarkdownName(name)) {
+    toast(`Markdown 以外のファイルは開けません: ${name}`);
+    return;
+  }
+  if (!tab.dir) {
+    toast("［フォルダを読む］を押すと、リンク先を開けます");
+    return;
+  }
+  let handle;
+  try {
+    handle = await fileInFolder(tab.dir, target.path);
+  } catch {
+    toast(`見つかりません: ${target.path.join("/")}`);
+    return;
+  }
+  const opened = await openFile(handle, { dir: tab.dir, basePath: target.path });
+  if (opened && target.hash) scrollToId(opened, target.hash);
+}
+
+// ---- タブ ----
+
+function renderTabButton(tab) {
+  const wrap = document.createElement("div");
+  wrap.className = "tab";
+  const label = document.createElement("button");
+  label.type = "button";
+  label.className = "tab-label";
+  label.setAttribute("role", "tab");
+  label.textContent = tab.name;
+  label.title = tab.name;
+  label.addEventListener("click", () => activate(tab));
+  label.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      cycleTab(e.key === "ArrowRight" ? 1 : -1, true);
+    }
+  });
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tab-close";
+  close.tabIndex = -1;
+  close.textContent = "×";
+  close.setAttribute("aria-label", `${tab.name} を閉じる`);
+  close.title = "閉じる";
+  close.addEventListener("click", () => closeTab(tab));
+  wrap.append(label, close);
+  tabsEl.append(wrap);
+  return wrap;
+}
+
+function activate(tab, focusTab = false) {
+  activeTab = tab;
+  for (const t of tabs) {
+    const on = t === tab;
+    t.tabEl.classList.toggle("is-active", on);
+    t.tabEl.querySelector(".tab-label").setAttribute("aria-selected", String(on));
+    t.docEl.hidden = !on;
+  }
+  emptyEl.hidden = Boolean(tab);
+  document.title = tab ? `${tab.name} — ${APP_NAME}` : APP_NAME;
+  renderToc();
+  updateFolderButton();
+  if (tab) {
+    tab.tabEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusTab) tab.tabEl.querySelector(".tab-label").focus();
+    drawDiagrams(tab);
+    checkForChanges(tab);
+  }
+}
+
+function cycleTab(step, focusTab = false) {
+  if (tabs.length < 2 || !activeTab) return;
+  const i = tabs.indexOf(activeTab);
+  activate(tabs[(i + step + tabs.length) % tabs.length], focusTab);
+}
+
+function closeTab(tab) {
+  const i = tabs.indexOf(tab);
+  if (i < 0) return;
+  tabs.splice(i, 1);
+  for (const url of tab.blobUrls) URL.revokeObjectURL(url);
+  tab.docEl.remove();
+  tab.tabEl.remove();
+  if (activeTab === tab) activate(tabs[Math.min(i, tabs.length - 1)] ?? null);
+}
+
+async function findTab(item) {
+  for (const t of tabs) {
+    if (await isSameFile(t.item, item)) return t;
+  }
+  return null;
+}
+
+/** ファイルをタブで開き、そのタブを返す。開けなければ null。 */
+async function openFile(item, { dir = null, basePath = null } = {}) {
+  const existing = await findTab(item);
+  if (existing) {
+    activate(existing);
+    return existing;
+  }
+  const name = item.name;
+  if (!isMarkdownName(name)) {
+    toast(`Markdown のファイルではないため開けません: ${name}`);
+    return null;
+  }
+  let read;
+  try {
+    read = await readText(item);
+  } catch (err) {
+    console.error(err);
+    toast(`開けませんでした: ${name}`);
+    return null;
+  }
+  const docEl = document.createElement("div");
+  docEl.className = "doc";
+  docEl.hidden = true;
+  docEl.addEventListener("scroll", onDocScroll, { passive: true });
+  docsEl.append(docEl);
+  const tab = {
+    item, name, docEl, tabEl: null, mdEl: null, text: "", sig: read.sig, pendingSig: null,
+    dir, basePath, blobUrls: [], needsFolder: false, diagramTheme: null, checking: false,
+  };
+  tab.tabEl = renderTabButton(tab);
+  tabs.push(tab);
+  renderDoc(tab, read.text);
+  activate(tab);
+  return tab;
+}
+
+async function openFiles(items) {
+  for (const item of items) await openFile(item);
+}
+
+let scrollFrame = 0;
+function onDocScroll() {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    markCurrentHeading();
+  });
+}
+
+// ---- ほかのアプリで直したら描き直す ----
+
+/** 保存の途中を読まないよう、変わったのを見てから次の回でも同じだったときに描き直す。 */
+async function checkForChanges(tab) {
+  if (!tab || tab.checking || !canWatch(tab.item) || !tabs.includes(tab)) return;
+  tab.checking = true;
+  try {
+    const file = await tab.item.getFile();
+    const sig = `${file.lastModified}:${file.size}`;
+    if (sig === tab.sig) {
+      tab.pendingSig = null;
+      return;
+    }
+    if (tab.pendingSig !== sig) {
+      tab.pendingSig = sig;
+      return;
+    }
+    const text = await file.text();
+    tab.sig = sig;
+    tab.pendingSig = null;
+    if (tabs.includes(tab)) renderDoc(tab, text);
+  } catch {
+    // 保存のための置き換えの途中などで読めないことがある。次の回にまた見る
+  } finally {
+    tab.checking = false;
+  }
+}
+
+setInterval(() => {
+  if (!document.hidden) checkForChanges(activeTab);
+}, WATCH_MS);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkForChanges(activeTab);
+});
+
+// ---- ドロップ・キー操作 ----
+
+function onDragOver(e) {
+  if (!e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+}
+
+async function onDrop(e) {
+  if (!e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault();
+  await openFiles(await droppedFiles(e.dataTransfer));
+}
+
+function onKeydown(e) {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key.toLowerCase();
+  let handled = true;
+  if (key === "o" && !e.shiftKey) openDialog();
+  else if (key === "w" && !e.shiftKey) activeTab && closeTab(activeTab);
+  else if (key === "tab") cycleTab(e.shiftKey ? -1 : 1);
+  else handled = false;
+  if (handled) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
+async function openDialog() {
+  try {
+    await openFiles(await pickFiles());
+  } catch (err) {
+    console.error(err);
+    toast("ファイルを選べませんでした");
+  }
+}
+
+// ---- 起動 ----
+
+$("openBtn").addEventListener("click", openDialog);
+folderBtn.addEventListener("click", readFolder);
+tocBtn.addEventListener("click", () => {
+  prefs.showToc = !prefs.showToc;
+  applyTocVisibility();
+});
+themeBtn.addEventListener("click", () => {
+  prefs.theme = prefs.theme === "dark" ? "light" : "dark";
+  applyTheme();
+});
+docsEl.addEventListener("click", onDocClick);
+docsEl.addEventListener("auxclick", (e) => {
+  if (e.target.closest?.(".md a[href]")) e.preventDefault();
+});
+window.addEventListener("keydown", onKeydown, true);
+window.addEventListener("dragover", onDragOver, true);
+window.addEventListener("drop", onDrop, true);
+
+applyTheme();
+applyTocVisibility();
+activate(null);
+onLaunchFiles(openFiles);
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch((err) => console.error(err));
+}
+
+// 手元のサーバーで動かすときだけ、確かめ用に開く処理を出す
+if (["localhost", "127.0.0.1"].includes(location.hostname)) window.karuiMd = { openFile };

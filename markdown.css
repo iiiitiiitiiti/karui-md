@@ -1,0 +1,297 @@
+/* 本文の見た目。md の中の HTML がアプリの画面へはみ出さないよう、本文の箱で閉じる。 */
+.md {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 28px 40px 80px;
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  contain: layout paint;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 1.8em 0 0.6em;
+  line-height: 1.4;
+  font-weight: 700;
+}
+
+.md h1 {
+  font-size: 1.9em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line);
+}
+
+.md h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--line);
+}
+
+.md h3 {
+  font-size: 1.2em;
+}
+
+.md h4 {
+  font-size: 1.05em;
+}
+
+.md h5,
+.md h6 {
+  font-size: 1em;
+  color: var(--text-sub);
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md table,
+.md pre,
+.md details,
+.md .katex-display {
+  margin: 0 0 1em;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.8em;
+}
+
+.md li + li {
+  margin-top: 0.2em;
+}
+
+.md .task-list-container,
+.md .contains-task-list {
+  padding-left: 0.4em;
+  list-style: none;
+}
+
+.md .task-list-item input,
+.md input[type="checkbox"] {
+  margin: 0 0.5em 0 0;
+  vertical-align: -0.1em;
+}
+
+.md a {
+  color: var(--accent);
+}
+
+.md a.is-unavailable {
+  text-decoration-style: dotted;
+}
+
+.md blockquote {
+  padding: 0.2em 1em;
+  border-left: 4px solid var(--line);
+  color: var(--text-sub);
+}
+
+.md hr {
+  height: 1px;
+  margin: 2em 0;
+  border: none;
+  background: var(--line);
+}
+
+.md img {
+  max-width: 100%;
+  height: auto;
+}
+
+.md .img-missing {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--text-sub);
+  font-size: 13px;
+}
+
+.md table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.md th,
+.md td {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.md th {
+  background: var(--bg-sub);
+  font-weight: 700;
+}
+
+.md code {
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  background: var(--code-bg);
+  font-family: "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace;
+  font-size: 0.88em;
+}
+
+.md pre {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.md .front-matter {
+  margin: 0 0 1.5em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.md .front-matter summary {
+  padding: 6px 12px;
+  color: var(--text-sub);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.md .front-matter pre {
+  margin: 0;
+  border-radius: 0 0 8px 8px;
+}
+
+.md .footnotes {
+  font-size: 0.9em;
+  color: var(--text-sub);
+}
+
+.md .mermaid-block {
+  white-space: pre;
+}
+
+.md .mermaid-figure {
+  margin: 0 0 1em;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.md .mermaid-figure svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.md .mermaid-figure:has(.mermaid-error) {
+  text-align: left;
+}
+
+.md .mermaid-error {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d97706;
+  border-radius: 8px;
+  color: var(--text-sub);
+  font-size: 13px;
+}
+
+/* コードの色（highlight.js の分類） */
+:root {
+  --code-bg: #f4f5f7;
+  --hl-keyword: #c5221f;
+  --hl-string: #0b6e3a;
+  --hl-number: #1a56b8;
+  --hl-comment: #6b7280;
+  --hl-title: #6f3bc5;
+  --hl-attr: #8a5a00;
+  --hl-meta: #6b7280;
+}
+
+[data-theme="dark"] {
+  --code-bg: #26282c;
+  --hl-keyword: #ff7b72;
+  --hl-string: #7ee2a8;
+  --hl-number: #79b8ff;
+  --hl-comment: #8b949e;
+  --hl-title: #d2a8ff;
+  --hl-attr: #f0c674;
+  --hl-meta: #8b949e;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type,
+.hljs-literal,
+.hljs-doctag {
+  color: var(--hl-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag {
+  color: var(--hl-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable.language_ {
+  color: var(--hl-number);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--hl-title);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-params,
+.hljs-variable,
+.hljs-template-variable {
+  color: var(--hl-attr);
+}
+
+.hljs-meta,
+.hljs-deletion {
+  color: var(--hl-meta);
+}
+
+.hljs-deletion {
+  text-decoration: line-through;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}

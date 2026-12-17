@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Karui MD</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f5f7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="markdown.css">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+</head>
+<body>
+<header class="topbar">
+  <div id="tabs" class="tabs" role="tablist" aria-label="開いているファイル"></div>
+  <div class="actions">
+    <button id="folderBtn" class="folder-btn" type="button" title="同じフォルダの画像とリンク先を読めるようにする" hidden>フォルダを読む</button>
+    <button id="openBtn" type="button" title="開く（Ctrl+O）">開く</button>
+    <button id="tocBtn" type="button" aria-pressed="true" title="目次">目次</button>
+    <button id="themeBtn" type="button" title="明るさの切り替え"></button>
+  </div>
+</header>
+<main class="body">
+  <nav id="toc" class="toc" aria-labelledby="tocTitle">
+    <h2 id="tocTitle">目次</h2>
+    <ol id="tocList" class="toc-list"></ol>
+  </nav>
+  <div id="docs" class="docs">
+    <div id="empty" class="empty">
+      <p>Markdown のファイルをここへドロップするか、［開く］を押してください</p>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="main.js" type="module"></script>
+</body>
+</html>

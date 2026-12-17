@@ -1,0 +1,272 @@
+:root {
+  --bg: #ffffff;
+  --bg-sub: #f4f5f7;
+  --bg-hover: #e9ebef;
+  --text: #1d1f23;
+  --text-sub: #5c6270;
+  --line: #dcdfe5;
+  --accent: #2f6fde;
+  --accent-soft: #e5edfc;
+  --toast-bg: #1d1f23;
+  --toast-text: #ffffff;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #1e1f22;
+  --bg-sub: #26282c;
+  --bg-hover: #32353a;
+  --text: #e8e9ec;
+  --text-sub: #a3a8b3;
+  --line: #3a3d43;
+  --accent: #7aa5f5;
+  --accent-soft: #2a3550;
+  --toast-bg: #e8e9ec;
+  --toast-text: #1d1f23;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  font-size: 14px;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 上の列: タブと操作ボタン */
+.topbar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px;
+  background: var(--bg-sub);
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 220px;
+  min-width: 96px;
+  margin-top: 6px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+}
+
+.tab.is-active {
+  background: var(--bg);
+  border-color: var(--line);
+}
+
+.tab-label {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 12px;
+  border: none;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.tab-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-sub);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tab-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.actions button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.actions button:hover {
+  background: var(--bg-hover);
+}
+
+.actions button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.folder-btn[hidden] {
+  display: none;
+}
+
+/* 本体: 目次と本文 */
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.toc {
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-sub);
+}
+
+.toc[hidden] {
+  display: none;
+}
+
+.toc h2 {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--line);
+}
+
+.toc-list {
+  flex: 1;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px 0 16px;
+  list-style: none;
+}
+
+.toc-list a {
+  display: block;
+  padding: 4px 14px;
+  color: var(--text);
+  text-decoration: none;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.toc-list a:hover {
+  background: var(--bg-hover);
+}
+
+.toc-list a.is-current {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.toc-list .lv2 a {
+  padding-left: 28px;
+}
+
+.toc-list .lv3 a {
+  padding-left: 42px;
+  font-size: 13px;
+  color: var(--text-sub);
+}
+
+.toc-empty {
+  margin: 16px 14px;
+  color: var(--text-sub);
+}
+
+.docs {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.doc {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  scroll-padding-top: 16px;
+}
+
+.doc[hidden],
+.empty[hidden] {
+  display: none;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-sub);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  max-width: 80vw;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  transform: translate(-50%, 16px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.toast.is-shown {
+  transform: translate(-50%, 0);
+  opacity: 1;
+}
