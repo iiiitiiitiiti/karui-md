@@ -1,5 +1,5 @@
 // 一度読んだ部品を手元に置き、次からはそれを先に出す（裏で新しい版を取り直し、次に開いたときに替わる）。
-const CACHE = "karui-md-v1";
+const CACHE = "karui-md-v2";
 const CORE = ["./", "index.html", "style.css", "markdown.css", "main.js", "backend.js", "paths.js",
   "manifest.webmanifest", "icons/icon-192.png", "vendor/render.js", "vendor/katex/katex.min.css", "vendor/mermaid.min.js"];
 

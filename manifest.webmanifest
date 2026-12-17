@@ -1,7 +1,7 @@
 {
   "name": "Karui MD",
   "short_name": "Karui MD",
-  "id": "./",
+  "id": "/karui-md/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
