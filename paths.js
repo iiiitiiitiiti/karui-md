@@ -74,6 +74,18 @@ export function sliceLines(text, start, end) {
   return text.split("\n").slice(start, end).map((l) => l.replace(/\r$/, "")).join("\n");
 }
 
+/** 部分の元の文を、入力欄に出す本体と、後ろの空行に分ける。箇条書きなどは行の範囲に後ろの空行を含むため。 */
+export function splitTrailingBlank(source) {
+  const tail = source.match(/(?:\n[ \t]*)*$/)[0];
+  return { body: source.slice(0, source.length - tail.length), tail };
+}
+
+/** 入力欄の文に、元の後ろの空行を付け直す。全部消したときは空行も残さない。 */
+export function joinEdited(edited, tail) {
+  const body = edited.replace(/(\r?\n)+$/, "");
+  return body === "" ? "" : body + tail;
+}
+
 /** 行の範囲 [start, end) を source で置き換えた全文。ファイルの改行（\r\n か \n）を保つ。 */
 export function replaceLines(text, start, end, source) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";

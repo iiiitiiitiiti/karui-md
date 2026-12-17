@@ -16,11 +16,13 @@ import {
   bodyLineOffset,
   isExternalHref,
   isMarkdownName,
+  joinEdited,
   replaceLines,
   resolveRelative,
   safeDecode,
   sliceLines,
   splitFrontMatter,
+  splitTrailingBlank,
 } from "./paths.js";
 import { renderMarkdown } from "./vendor/render.js";
 
@@ -716,12 +718,13 @@ function startEdit(tab, block) {
   const start = tab.lineOffset + Number(block.dataset.l0);
   const end = tab.lineOffset + Number(block.dataset.l1);
   const source = sliceLines(tab.text, start, end);
+  const { body, tail } = splitTrailingBlank(source);
   const area = document.createElement("textarea");
   area.className = "block-editor";
-  area.value = source;
+  area.value = body;
   area.spellcheck = false;
   area.setAttribute("aria-label", "この部分の Markdown");
-  tab.editing = { block, area, start, end, source, sig: tab.sig, finishing: false };
+  tab.editing = { block, area, start, end, source, tail, sig: tab.sig, finishing: false };
   block.replaceWith(area);
   fitEditor(area);
   area.addEventListener("input", () => fitEditor(area));
@@ -756,7 +759,7 @@ async function finishEdit(tab) {
   const ed = tab.editing;
   if (!ed || ed.finishing) return;
   ed.finishing = true;
-  const next = ed.area.value.replace(/(\r?\n)+$/, "");
+  const next = joinEdited(ed.area.value, ed.tail);
   if (next === ed.source) {
     tab.editing = null;
     ed.area.replaceWith(ed.block);
