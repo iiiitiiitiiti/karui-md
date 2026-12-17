@@ -153,6 +153,7 @@ function renderDoc(tab, text) {
   tab.diagramTheme = null;
   if (tab.mdEl) tab.mdEl.replaceWith(md);
   else tab.docEl.append(md);
+  if (editBtn.parentElement === tab.docEl) hideEditBtn();
   tab.mdEl = md;
 
   if (isRedraw && !tab.docEl.hidden) restoreScroll(tab, anchor, scrollTop);
@@ -633,12 +634,65 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- 部分ごとの編集 ----
 
-/** 段落・見出し・表などをダブルクリックすると、その部分の元の文を入力欄で直せる。 */
-async function onDocDblClick(e) {
+// ダブルクリックは文字を選ぶ操作なので、編集の始まりには使わない。
+const editBtn = document.createElement("button");
+editBtn.type = "button";
+editBtn.className = "block-edit-btn";
+editBtn.title = "この部分を編集";
+editBtn.setAttribute("aria-label", "この部分を編集");
+editBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+editBtn.hidden = true;
+let editBtnBlock = null;
+
+/** 本文の最上位の部分（編集できる単位）を返す。 */
+function blockOf(tab, node) {
+  const block = node?.closest?.(".md-block");
+  return block && block.parentElement === tab.mdEl ? block : null;
+}
+
+function hideEditBtn() {
+  editBtn.hidden = true;
+  editBtnBlock = null;
+}
+
+/** ボタンを部分の右上の余白に置く。文書と一緒に流れるよう、文書のスクロールの箱の中に入れる。 */
+function showEditBtn(tab, block) {
+  if (editBtn.parentElement !== tab.docEl) tab.docEl.append(editBtn);
+  const box = tab.docEl.getBoundingClientRect();
+  const r = block.getBoundingClientRect();
+  editBtn.style.top = `${r.top - box.top + tab.docEl.scrollTop}px`;
+  editBtn.style.left = `${r.right - box.left + tab.docEl.scrollLeft + 6}px`;
+  editBtn.hidden = false;
+  editBtnBlock = block;
+}
+
+function onDocPointerMove(e) {
   const tab = activeTab;
-  if (!tab?.mdEl || tab.editing) return;
-  const block = e.target.closest?.(".md-block");
-  if (!block || block.parentElement !== tab.mdEl) return;
+  if (e.target === editBtn || editBtn.contains(e.target)) return;
+  if (!tab?.mdEl || tab.editing || e.buttons || !canWatch(tab.item)) {
+    hideEditBtn();
+    return;
+  }
+  const block = blockOf(tab, e.target);
+  if (block) {
+    if (block !== editBtnBlock) showEditBtn(tab, block);
+    return;
+  }
+  // 部分からボタンへ動かす途中（部分の右の余白）では消さない
+  if (editBtnBlock?.isConnected) {
+    const r = editBtnBlock.getBoundingClientRect();
+    const b = editBtn.getBoundingClientRect();
+    if (e.clientY >= r.top && e.clientY <= r.bottom && e.clientX >= r.left && e.clientX <= b.right) return;
+  }
+  hideEditBtn();
+}
+
+/** 鉛筆のボタンで、その部分の元の文を入力欄で直す。 */
+async function onEditBtnClick() {
+  const tab = activeTab;
+  const block = editBtnBlock;
+  hideEditBtn();
+  if (!tab?.mdEl || tab.editing || !block?.isConnected || block.parentElement !== tab.mdEl) return;
   if (!canWatch(tab.item)) {
     toast("このファイルは書き換えられません");
     return;
@@ -818,7 +872,11 @@ themeBtn.addEventListener("click", () => {
   applyTheme();
 });
 docsEl.addEventListener("click", onDocClick);
-docsEl.addEventListener("dblclick", onDocDblClick);
+docsEl.addEventListener("pointermove", onDocPointerMove);
+docsEl.addEventListener("pointerleave", hideEditBtn);
+editBtn.addEventListener("pointerdown", (e) => e.preventDefault()); // 選んだ文字を外さない
+editBtn.addEventListener("click", onEditBtnClick);
+window.addEventListener("resize", hideEditBtn);
 tabsEl.addEventListener("dragover", onTabDragOver);
 tabsEl.addEventListener("drop", onTabDrop);
 tabsEl.addEventListener("dragleave", (e) => {

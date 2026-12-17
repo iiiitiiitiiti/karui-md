@@ -282,3 +282,29 @@ button {
   transform: translate(-50%, 0);
   opacity: 1;
 }
+
+/* 部分ごとの編集を始める鉛筆のボタン。本文の右の余白に出し、文字の選択には入らない */
+.block-edit-btn {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-sub);
+  cursor: pointer;
+  user-select: none;
+}
+
+.block-edit-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.block-edit-btn[hidden] {
+  display: none;
+}
