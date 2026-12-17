@@ -96,6 +96,18 @@ button {
   border-color: var(--line);
 }
 
+.tab.is-dragging {
+  opacity: 0.5;
+}
+
+.tab.is-drop-before {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tab.is-drop-after {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
 .tab-label {
   flex: 1;
   min-width: 0;

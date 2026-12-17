@@ -93,3 +93,20 @@ export function onLaunchFiles(handler) {
     if (params.files?.length) handler(params.files);
   });
 }
+
+/** 書き換えてよいか。まだなら許可を求める（クリックやキー操作の中で呼ぶ）。File は書き換えられない。 */
+export async function ensureWritable(item) {
+  if (typeof item.createWritable !== "function") return false;
+  const opts = { mode: "readwrite" };
+  if ((await item.queryPermission(opts)) === "granted") return true;
+  return (await item.requestPermission(opts)) === "granted";
+}
+
+/** ファイルを書き換え、書いたあとの印（更新日時と大きさ）を返す。 */
+export async function writeText(item, text) {
+  const w = await item.createWritable();
+  await w.write(text);
+  await w.close();
+  const file = await item.getFile();
+  return `${file.lastModified}:${file.size}`;
+}

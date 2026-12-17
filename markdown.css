@@ -9,7 +9,8 @@
   contain: layout paint;
 }
 
-.md > :first-child {
+.md > :first-child,
+.md > .md-block:first-child > :first-child {
   margin-top: 0;
 }
 
@@ -294,4 +295,21 @@
 
 .hljs-strong {
   font-weight: 700;
+}
+
+.block-editor {
+  display: block;
+  width: 100%;
+  min-height: 3em;
+  margin: 0.5em 0;
+  padding: 10px 12px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.6 ui-monospace, "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  tab-size: 4;
 }

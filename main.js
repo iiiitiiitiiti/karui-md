@@ -2,6 +2,7 @@ import {
   canPickFolder,
   canWatch,
   droppedFiles,
+  ensureWritable,
   fileInFolder,
   isSameFile,
   onLaunchFiles,
@@ -9,8 +10,18 @@ import {
   pickFiles,
   pickFolder,
   readText,
+  writeText,
 } from "./backend.js";
-import { isExternalHref, isMarkdownName, resolveRelative, safeDecode, splitFrontMatter } from "./paths.js";
+import {
+  bodyLineOffset,
+  isExternalHref,
+  isMarkdownName,
+  replaceLines,
+  resolveRelative,
+  safeDecode,
+  sliceLines,
+  splitFrontMatter,
+} from "./paths.js";
 import { renderMarkdown } from "./vendor/render.js";
 
 const APP_NAME = "Karui MD";
@@ -29,6 +40,7 @@ const toastEl = $("toast");
 
 const tabs = [];
 let activeTab = null;
+let dragTab = null;
 
 // ---- 設定（明るさ・目次）----
 
@@ -137,6 +149,7 @@ function renderDoc(tab, text) {
   md.append(content);
 
   tab.text = text;
+  tab.lineOffset = bodyLineOffset(text);
   tab.diagramTheme = null;
   if (tab.mdEl) tab.mdEl.replaceWith(md);
   else tab.docEl.append(md);
@@ -429,11 +442,64 @@ function renderTabButton(tab) {
   close.title = "閉じる";
   close.addEventListener("click", () => closeTab(tab));
   wrap.append(label, close);
+  wrap.draggable = true;
+  wrap.addEventListener("dragstart", (e) => {
+    dragTab = tab;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/x-karui-tab", tab.name);
+    wrap.classList.add("is-dragging");
+  });
+  wrap.addEventListener("dragend", () => {
+    dragTab = null;
+    wrap.classList.remove("is-dragging");
+    clearDropMarks();
+  });
   tabsEl.append(wrap);
   return wrap;
 }
 
+// ---- タブの並べ替え（ドラッグ）----
+
+/** 落とす位置。マウスより右に中心があるタブの手前に入れる。無ければ最後。 */
+function dropIndex(x) {
+  const i = tabs.findIndex((t) => {
+    const r = t.tabEl.getBoundingClientRect();
+    return x < r.left + r.width / 2;
+  });
+  return i < 0 ? tabs.length : i;
+}
+
+function clearDropMarks() {
+  for (const t of tabs) t.tabEl.classList.remove("is-drop-before", "is-drop-after");
+}
+
+function onTabDragOver(e) {
+  if (!dragTab) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  clearDropMarks();
+  const i = dropIndex(e.clientX);
+  if (i < tabs.length) tabs[i].tabEl.classList.add("is-drop-before");
+  else tabs[tabs.length - 1]?.tabEl.classList.add("is-drop-after");
+}
+
+function onTabDrop(e) {
+  if (!dragTab) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const moving = dragTab;
+  let i = dropIndex(e.clientX);
+  const from = tabs.indexOf(moving);
+  clearDropMarks();
+  if (from < 0) return;
+  tabs.splice(from, 1);
+  if (i > from) i--;
+  tabs.splice(i, 0, moving);
+  for (const t of tabs) tabsEl.append(t.tabEl);
+}
+
 function activate(tab, focusTab = false) {
+  if (activeTab && activeTab !== tab && activeTab.editing) finishEdit(activeTab);
   activeTab = tab;
   for (const t of tabs) {
     const on = t === tab;
@@ -459,7 +525,8 @@ function cycleTab(step, focusTab = false) {
   activate(tabs[(i + step + tabs.length) % tabs.length], focusTab);
 }
 
-function closeTab(tab) {
+async function closeTab(tab) {
+  if (tab.editing) await finishEdit(tab);
   const i = tabs.indexOf(tab);
   if (i < 0) return;
   tabs.splice(i, 1);
@@ -504,6 +571,7 @@ async function openFile(item, { dir = null, basePath = null } = {}) {
   const tab = {
     item, name, docEl, tabEl: null, mdEl: null, text: "", sig: read.sig, pendingSig: null,
     dir, basePath, blobUrls: [], needsFolder: false, diagramTheme: null, checking: false,
+    lineOffset: 0, editing: null, undo: null,
   };
   tab.tabEl = renderTabButton(tab);
   tabs.push(tab);
@@ -529,7 +597,7 @@ function onDocScroll() {
 
 /** 保存の途中を読まないよう、変わったのを見てから次の回でも同じだったときに描き直す。 */
 async function checkForChanges(tab) {
-  if (!tab || tab.checking || !canWatch(tab.item) || !tabs.includes(tab)) return;
+  if (!tab || tab.checking || tab.editing || !canWatch(tab.item) || !tabs.includes(tab)) return;
   tab.checking = true;
   try {
     const file = await tab.item.getFile();
@@ -543,8 +611,10 @@ async function checkForChanges(tab) {
       return;
     }
     const text = await file.text();
+    if (tab.editing) return;
     tab.sig = sig;
     tab.pendingSig = null;
+    tab.undo = null;
     if (tabs.includes(tab)) renderDoc(tab, text);
   } catch {
     // 保存のための置き換えの途中などで読めないことがある。次の回にまた見る
@@ -560,6 +630,142 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) checkForChanges(activeTab);
 });
+
+// ---- 部分ごとの編集 ----
+
+/** 段落・見出し・表などをダブルクリックすると、その部分の元の文を入力欄で直せる。 */
+async function onDocDblClick(e) {
+  const tab = activeTab;
+  if (!tab?.mdEl || tab.editing) return;
+  const block = e.target.closest?.(".md-block");
+  if (!block || block.parentElement !== tab.mdEl) return;
+  if (!canWatch(tab.item)) {
+    toast("このファイルは書き換えられません");
+    return;
+  }
+  let ok = false;
+  try {
+    ok = await ensureWritable(tab.item);
+  } catch (err) {
+    console.error(err);
+  }
+  if (!ok) {
+    toast("編集するには、ファイルの書き換えを許可してください");
+    return;
+  }
+  if (tab.editing || !block.isConnected || tab !== activeTab) return;
+  window.getSelection()?.removeAllRanges();
+  startEdit(tab, block);
+}
+
+function startEdit(tab, block) {
+  const start = tab.lineOffset + Number(block.dataset.l0);
+  const end = tab.lineOffset + Number(block.dataset.l1);
+  const source = sliceLines(tab.text, start, end);
+  const area = document.createElement("textarea");
+  area.className = "block-editor";
+  area.value = source;
+  area.spellcheck = false;
+  area.setAttribute("aria-label", "この部分の Markdown");
+  tab.editing = { block, area, start, end, source, sig: tab.sig, finishing: false };
+  block.replaceWith(area);
+  fitEditor(area);
+  area.addEventListener("input", () => fitEditor(area));
+  area.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault();
+      e.stopPropagation();
+      finishEdit(tab);
+    }
+  });
+  area.addEventListener("blur", () => finishEdit(tab));
+  area.focus();
+  area.setSelectionRange(0, 0);
+}
+
+function fitEditor(area) {
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight + 2}px`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 入力欄を閉じて保存する。保存の前にほかのアプリで変わっていたら、上書きせず編集した文をコピーする。 */
+async function finishEdit(tab) {
+  const ed = tab.editing;
+  if (!ed || ed.finishing) return;
+  ed.finishing = true;
+  const next = ed.area.value.replace(/(\r?\n)+$/, "");
+  if (next === ed.source) {
+    tab.editing = null;
+    ed.area.replaceWith(ed.block);
+    return;
+  }
+  try {
+    const file = await tab.item.getFile();
+    const sig = `${file.lastModified}:${file.size}`;
+    if (sig !== ed.sig) {
+      const copied = await copyText(next);
+      toast(copied
+        ? "編集中にほかのアプリでファイルが変わったので保存しませんでした。直した文はコピーしてあります"
+        : "編集中にほかのアプリでファイルが変わったので保存しませんでした");
+      const latest = await file.text();
+      tab.editing = null;
+      tab.sig = sig;
+      tab.pendingSig = null;
+      tab.undo = null;
+      if (tabs.includes(tab)) renderDoc(tab, latest);
+      return;
+    }
+    const before = tab.text;
+    const text = replaceLines(before, ed.start, ed.end, next);
+    const newSig = await writeText(tab.item, text);
+    tab.editing = null;
+    tab.sig = newSig;
+    tab.pendingSig = null;
+    tab.undo = before;
+    if (tabs.includes(tab)) renderDoc(tab, text);
+  } catch (err) {
+    console.error(err);
+    const copied = await copyText(next);
+    toast(copied ? "保存できませんでした。直した文はコピーしてあります" : "保存できませんでした");
+    tab.editing = null;
+    if (tabs.includes(tab)) renderDoc(tab, tab.text);
+  }
+}
+
+/** 直前の1回の編集を戻す。そのあとほかのアプリで変わっていたら戻さない。 */
+async function undoLast(tab) {
+  if (!tab || tab.editing) return;
+  if (tab.undo === null) {
+    toast("戻せる編集がありません");
+    return;
+  }
+  try {
+    const file = await tab.item.getFile();
+    if (`${file.lastModified}:${file.size}` !== tab.sig) {
+      tab.undo = null;
+      toast("ほかのアプリで変わったので戻せません");
+      return;
+    }
+    const prev = tab.undo;
+    tab.sig = await writeText(tab.item, prev);
+    tab.undo = null;
+    tab.pendingSig = null;
+    renderDoc(tab, prev);
+    toast("1つ前に戻しました");
+  } catch (err) {
+    console.error(err);
+    toast("戻せませんでした");
+  }
+}
 
 // ---- ドロップ・キー操作 ----
 
@@ -582,6 +788,7 @@ function onKeydown(e) {
   if (key === "o" && !e.shiftKey) openDialog();
   else if (key === "w" && !e.shiftKey) activeTab && closeTab(activeTab);
   else if (key === "tab") cycleTab(e.shiftKey ? -1 : 1);
+  else if (key === "z" && !e.shiftKey && !e.target.closest?.("textarea, input")) undoLast(activeTab);
   else handled = false;
   if (handled) {
     e.preventDefault();
@@ -611,6 +818,12 @@ themeBtn.addEventListener("click", () => {
   applyTheme();
 });
 docsEl.addEventListener("click", onDocClick);
+docsEl.addEventListener("dblclick", onDocDblClick);
+tabsEl.addEventListener("dragover", onTabDragOver);
+tabsEl.addEventListener("drop", onTabDrop);
+tabsEl.addEventListener("dragleave", (e) => {
+  if (!tabsEl.contains(e.relatedTarget)) clearDropMarks();
+});
 docsEl.addEventListener("auxclick", (e) => {
   if (e.target.closest?.(".md a[href]")) e.preventDefault();
 });
@@ -628,4 +841,4 @@ if ("serviceWorker" in navigator) {
 }
 
 // 手元のサーバーで動かすときだけ、確かめ用に開く処理を出す
-if (["localhost", "127.0.0.1"].includes(location.hostname)) window.karuiMd = { openFile };
+if (["localhost", "127.0.0.1"].includes(location.hostname)) window.karuiMd = { openFile, tabs };

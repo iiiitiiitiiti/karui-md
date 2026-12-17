@@ -61,3 +61,25 @@ export function safeDecode(s) {
 export function isMarkdownName(name) {
   return /\.(md|markdown|mdown|mkd)$/i.test(name);
 }
+
+/** 本文（front matter の後ろ）が全体の何行目から始まるか。 */
+export function bodyLineOffset(text) {
+  const { body } = splitFrontMatter(text);
+  const head = text.slice(0, text.length - body.length);
+  return head.split("\n").length - 1;
+}
+
+/** 行の範囲 [start, end) の文字。改行は \n にそろえて返す。 */
+export function sliceLines(text, start, end) {
+  return text.split("\n").slice(start, end).map((l) => l.replace(/\r$/, "")).join("\n");
+}
+
+/** 行の範囲 [start, end) を source で置き換えた全文。ファイルの改行（\r\n か \n）を保つ。 */
+export function replaceLines(text, start, end, source) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split("\n");
+  const added = source === "" ? [] : source.replace(/\r\n/g, "\n").split("\n").map((l, k, a) =>
+    eol === "\r\n" && (k < a.length - 1 || end < lines.length) ? `${l}\r` : l);
+  lines.splice(start, end - start, ...added);
+  return lines.join("\n");
+}
