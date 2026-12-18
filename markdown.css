@@ -220,6 +220,28 @@
   }
 }
 
+.md details:not(.front-matter) {
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.md details:not(.front-matter) > summary {
+  margin: 0 -16px;
+  padding: 8px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.md details:not(.front-matter)[open] > summary {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.md details:not(.front-matter) > :last-child {
+  margin-bottom: 12px;
+}
+
 .md .front-matter {
   margin: 0 0 1.5em;
   border: 1px solid var(--line);
