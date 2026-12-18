@@ -49,7 +49,7 @@ let dragTab = null;
 
 const prefs = {
   get theme() {
-    return localStorage.getItem("karuimd.theme") === "dark" ? "dark" : "light";
+    return localStorage.getItem("karuimd.theme") === "light" ? "light" : "dark";
   },
   set theme(v) {
     localStorage.setItem("karuimd.theme", v);
@@ -65,6 +65,8 @@ const prefs = {
 function applyTheme() {
   const theme = prefs.theme;
   document.documentElement.dataset.theme = theme;
+  // アプリの窓の上の帯の色を、画面の上の列（--bg-sub）に合わせる
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#26282c" : "#f4f5f7");
   themeBtn.textContent = theme === "dark" ? "ライト" : "ダーク";
   if (activeTab) drawDiagrams(activeTab);
 }
