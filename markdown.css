@@ -104,6 +104,17 @@
   background: var(--line);
 }
 
+/* 罫線だけの部分は高さが 1px になり、マウスを乗せて鉛筆と＋を出しにくい。
+   上下の間隔を罫線の余白から部分の内側の余白へ移し、見た目の間隔はそのままで乗せられる範囲を広げる */
+.md > .md-block:has(> hr:only-child) {
+  margin: 1em 0;
+  padding: 1em 0;
+}
+
+.md > .md-block > hr:only-child {
+  margin: 0;
+}
+
 .md img {
   max-width: 100%;
   height: auto;
