@@ -160,6 +160,55 @@
   font-size: 13px;
 }
 
+.md .code-box {
+  position: relative;
+  margin: 1em 0;
+}
+
+.md .code-box > pre {
+  margin: 0;
+}
+
+.md .code-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-sub);
+  cursor: pointer;
+  opacity: 0;
+  user-select: none;
+}
+
+.md .code-box:hover .code-copy-btn,
+.md .code-copy-btn:focus-visible,
+.md .code-copy-btn.is-copied {
+  opacity: 1;
+}
+
+.md .code-copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.md .code-copy-btn.is-copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (hover: none) {
+  .md .code-copy-btn {
+    opacity: 1;
+  }
+}
+
 .md .front-matter {
   margin: 0 0 1.5em;
   border: 1px solid var(--line);

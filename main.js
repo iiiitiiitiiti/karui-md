@@ -148,6 +148,7 @@ function renderDoc(tab, text) {
   prepareLinks(tab, content);
   prepareImages(tab, content);
   prepareDiagrams(content);
+  prepareCodeCopy(content);
   md.append(content);
 
   tab.text = text;
@@ -226,6 +227,44 @@ function prepareDiagrams(md) {
     fig.textContent = "図を描いています…";
     pre.replaceWith(fig);
   }
+}
+
+const COPY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+const COPIED_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17.5 19 7"/></svg>';
+
+/** コードの箱の右上にコピーのボタンを置く。横に流れるコードと一緒に動かないよう、箱の外側を包んで置く。 */
+function prepareCodeCopy(md) {
+  for (const pre of md.querySelectorAll("pre:not(.mermaid-block)")) {
+    const code = pre.querySelector(":scope > code");
+    if (!code) continue;
+    const box = document.createElement("div");
+    box.className = "code-box";
+    pre.replaceWith(box);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-copy-btn";
+    setCopyLabel(btn, false);
+    btn.addEventListener("click", () => copyCode(btn, code));
+    box.append(pre, btn);
+  }
+}
+
+function setCopyLabel(btn, copied) {
+  const label = copied ? "コピーしました" : "コードをコピー";
+  btn.innerHTML = copied ? COPIED_ICON : COPY_ICON;
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.classList.toggle("is-copied", copied);
+}
+
+async function copyCode(btn, code) {
+  if (!(await copyText(code.textContent.replace(/\n$/, "")))) {
+    toast("コピーできませんでした");
+    return;
+  }
+  setCopyLabel(btn, true);
+  clearTimeout(btn.resetTimer);
+  btn.resetTimer = setTimeout(() => setCopyLabel(btn, false), 1500);
 }
 
 let mermaidLoading = null;
@@ -750,7 +789,23 @@ async function copyText(text) {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    return false;
+    // 窓が前に無いときなどは clipboard が断られる。選択してコピーする古いやり方で試す
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    const back = document.activeElement;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    back?.focus?.({ preventScroll: true });
+    return ok;
   }
 }
 
