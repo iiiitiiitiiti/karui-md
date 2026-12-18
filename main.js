@@ -14,6 +14,7 @@ import {
 } from "./backend.js";
 import {
   bodyLineOffset,
+  continueList,
   isExternalHref,
   isMarkdownName,
   insertLines,
@@ -825,10 +826,29 @@ function makeEditor(tab, value, label) {
       e.preventDefault();
       e.stopPropagation();
       finishEdit(tab);
+      return;
+    }
+    // 日本語入力の確定の Enter（isComposing・keyCode 229）では続けない
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) {
+      const edit = continueList(area.value, area.selectionStart, area.selectionEnd);
+      if (!edit) return;
+      e.preventDefault();
+      replaceInEditor(area, edit);
     }
   });
   area.addEventListener("blur", () => finishEdit(tab));
   return area;
+}
+
+/** 入力欄の [from, to) を text に替える。Ctrl+Z で戻せるよう、できれば入力と同じ扱いで入れる。 */
+function replaceInEditor(area, { from, to, text }) {
+  area.focus();
+  area.setSelectionRange(from, to);
+  const ok = text === "" ? from === to || document.execCommand("delete") : document.execCommand("insertText", false, text);
+  if (!ok) {
+    area.setRangeText(text, from, to, "end");
+    fitEditor(area);
+  }
 }
 
 function startEdit(tab, block) {

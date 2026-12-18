@@ -108,3 +108,23 @@ export function replaceLines(text, start, end, source) {
   lines.splice(start, end - start, ...added);
   return lines.join("\n");
 }
+
+/**
+ * 入力欄で Enter を押したときのリストの続き。箇条書き・番号付き・チェックボックスの行なら、
+ * 次の行に同じ字下げと次の印を入れる差し替えを返す（{ from, to, text }：[from, to) を text に替える）。
+ * 印だけで中身の無い行なら、その印を消してリストを終える。リストの行でなければ null。
+ */
+export function continueList(value, start, end) {
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  let lineEnd = value.indexOf("\n", end);
+  if (lineEnd === -1) lineEnd = value.length;
+  if (value.slice(lineStart, end).includes("\n")) return null;
+  const line = value.slice(lineStart, lineEnd).replace(/\r$/, "");
+  const m = /^([ \t]*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/.exec(line);
+  if (!m || start - lineStart < m[0].length) return null;
+  const before = value.slice(lineStart + m[0].length, start);
+  const after = value.slice(end, lineStart + line.length);
+  if (before.trim() === "" && after.trim() === "") return { from: lineStart, to: lineStart + line.length, text: "" };
+  const marker = m[2] ?? `${Number(m[3]) + 1}${m[4]}`;
+  return { from: start, to: end, text: `\n${m[1]}${marker}${m[5]}${m[6] ? "[ ] " : ""}` };
+}
