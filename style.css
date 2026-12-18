@@ -283,12 +283,11 @@ button {
   opacity: 1;
 }
 
-/* 部分ごとの編集と書き足しのボタン。本文の右の余白に縦に並べ、文字の選択には入らない */
+/* 部分ごとの編集と書き足しのボタン。本文の右の余白に横に並べ、文字の選択には入らない */
 .block-tools {
   position: absolute;
   z-index: 2;
   display: flex;
-  flex-direction: column;
   gap: 4px;
   user-select: none;
 }

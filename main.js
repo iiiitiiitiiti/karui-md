@@ -710,14 +710,19 @@ function hideEditBtn() {
   editBtnBlock = null;
 }
 
-/** ボタンを部分の右上の余白に置く。文書と一緒に流れるよう、文書のスクロールの箱の中に入れる。 */
+/**
+ * ボタンを部分の右上の余白に置く。文書と一緒に流れるよう、文書のスクロールの箱の中に入れる。
+ * 窓が狭くて余白に収まらないときは、横にはみ出さないよう本文の側へ寄せる。
+ */
 function showEditBtn(tab, block) {
   if (blockTools.parentElement !== tab.docEl) tab.docEl.append(blockTools);
+  blockTools.hidden = false;
   const box = tab.docEl.getBoundingClientRect();
   const r = block.getBoundingClientRect();
+  const left = r.right - box.left + tab.docEl.scrollLeft + 6;
+  const maxLeft = tab.docEl.scrollLeft + tab.docEl.clientWidth - blockTools.offsetWidth - 4;
   blockTools.style.top = `${r.top - box.top + tab.docEl.scrollTop}px`;
-  blockTools.style.left = `${r.right - box.left + tab.docEl.scrollLeft + 6}px`;
-  blockTools.hidden = false;
+  blockTools.style.left = `${Math.min(left, maxLeft)}px`;
   editBtnBlock = block;
 }
 
@@ -737,7 +742,7 @@ function onDocPointerMove(e) {
   if (editBtnBlock?.isConnected) {
     const r = editBtnBlock.getBoundingClientRect();
     const b = blockTools.getBoundingClientRect();
-    if (e.clientY >= r.top && e.clientY <= Math.max(r.bottom, b.bottom) && e.clientX >= r.left && e.clientX <= b.right) return;
+    if (e.clientY >= r.top && e.clientY <= Math.max(r.bottom, b.bottom) && e.clientX >= r.left && e.clientX <= Math.max(r.right, b.right)) return;
   }
   hideEditBtn();
 }

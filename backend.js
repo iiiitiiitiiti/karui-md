@@ -94,99 +94,20 @@ export function onLaunchFiles(handler) {
   });
 }
 
-/**
- * 書き換えてよいか。まだなら許可を求める（クリックやキー操作の中で呼ぶ）。File は書き換えられない。
- *
- * 前に書き換えを許可したファイルは、IndexedDB に残した handle で許可を求める。Chrome は
- * 保存から戻した handle のときだけ「毎回許可」を選べる窓を出し、選ぶとこのオリジンの許可が
- * 続くようになる。アプリが github.io の下の階層にあるため、インストール済みでも Chrome は
- * 許可を続けてくれない（オリジンの直下でアプリを探すため）。
- */
+// 2026-12-18 の版は書き換えを許可したファイルを IndexedDB の karui-md に残していた（decisions/004）。
+// 許可の窓は減らなかったので取りやめ、残っている分を消す。無いときは何も起きない。
+try {
+  indexedDB.deleteDatabase("karui-md");
+} catch {
+  // IndexedDB が使えない環境では残っているものも無い
+}
+
+/** 書き換えてよいか。まだなら許可を求める（クリックやキー操作の中で呼ぶ）。File は書き換えられない。 */
 export async function ensureWritable(item) {
   if (typeof item.createWritable !== "function") return false;
   const opts = { mode: "readwrite" };
   if ((await item.queryPermission(opts)) === "granted") return true;
-
-  const saved = await findSavedHandle(item).catch(() => null);
-  if (saved) {
-    if ((await saved.requestPermission(opts)) !== "granted") return false;
-    if ((await item.queryPermission(opts)) !== "granted" && (await item.requestPermission(opts)) !== "granted") {
-      return false;
-    }
-  } else if ((await item.requestPermission(opts)) !== "granted") {
-    return false;
-  }
-  saveHandle(item).catch((err) => console.error(err));
-  return true;
-}
-
-// ---- 書き換えを許可したファイルの handle を残す ----
-
-const DB_NAME = "karui-md";
-const STORE = "writable-handles";
-const KEEP = 100;
-
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { autoIncrement: true });
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function done(req) {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/** 残した handle を古い順に [{ key, handle }] で返す。 */
-async function savedHandles(db) {
-  const tx = db.transaction(STORE, "readonly");
-  const store = tx.objectStore(STORE);
-  const [keys, handles] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
-  return keys.map((key, i) => ({ key, handle: handles[i] }));
-}
-
-async function findSavedHandle(item) {
-  const db = await openDb();
-  try {
-    for (const { handle } of (await savedHandles(db)).reverse()) {
-      if (await handle.isSameEntry(item).catch(() => false)) return handle;
-    }
-    return null;
-  } finally {
-    db.close();
-  }
-}
-
-/** 同じファイルの古い handle を消してから新しく残す。多すぎたら古いものから消す。 */
-async function saveHandle(item) {
-  const db = await openDb();
-  try {
-    const all = await savedHandles(db);
-    const drop = [];
-    for (const { key, handle } of all) {
-      if (await handle.isSameEntry(item).catch(() => false)) drop.push(key);
-    }
-    const rest = all.length - drop.length;
-    for (const { key } of all.filter((e) => !drop.includes(e.key)).slice(0, Math.max(0, rest + 1 - KEEP))) {
-      drop.push(key);
-    }
-    const tx = db.transaction(STORE, "readwrite");
-    const store = tx.objectStore(STORE);
-    for (const key of drop) store.delete(key);
-    store.add(item);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+  return (await item.requestPermission(opts)) === "granted";
 }
 
 /** ファイルを書き換え、書いたあとの印（更新日時と大きさ）を返す。 */
