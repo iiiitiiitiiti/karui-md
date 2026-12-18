@@ -16,6 +16,7 @@ import {
   bodyLineOffset,
   isExternalHref,
   isMarkdownName,
+  insertLines,
   joinEdited,
   replaceLines,
   resolveRelative,
@@ -150,13 +151,14 @@ function renderDoc(tab, text) {
   prepareDiagrams(content);
   prepareCodeCopy(content);
   md.append(content);
+  addFirstWriteButton(tab, md);
 
   tab.text = text;
   tab.lineOffset = bodyLineOffset(text);
   tab.diagramTheme = null;
   if (tab.mdEl) tab.mdEl.replaceWith(md);
   else tab.docEl.append(md);
-  if (editBtn.parentElement === tab.docEl) hideEditBtn();
+  if (blockTools.parentElement === tab.docEl) hideEditBtn();
   tab.mdEl = md;
 
   if (isRedraw && !tab.docEl.hidden) restoreScroll(tab, anchor, scrollTop);
@@ -676,13 +678,25 @@ document.addEventListener("visibilitychange", () => {
 // ---- 部分ごとの編集 ----
 
 // ダブルクリックは文字を選ぶ操作なので、編集の始まりには使わない。
-const editBtn = document.createElement("button");
-editBtn.type = "button";
-editBtn.className = "block-edit-btn";
-editBtn.title = "この部分を編集";
-editBtn.setAttribute("aria-label", "この部分を編集");
-editBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
-editBtn.hidden = true;
+const ICON = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+
+function toolButton(label, icon) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "block-edit-btn";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.innerHTML = icon;
+  btn.addEventListener("pointerdown", (e) => e.preventDefault()); // 選んだ文字を外さない
+  return btn;
+}
+
+const editBtn = toolButton("この部分を編集", ICON('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'));
+const addBtn = toolButton("この下に文章を足す", ICON('<path d="M12 5v14"/><path d="M5 12h14"/>'));
+const blockTools = document.createElement("div");
+blockTools.className = "block-tools";
+blockTools.append(editBtn, addBtn);
+blockTools.hidden = true;
 let editBtnBlock = null;
 
 /** 本文の最上位の部分（編集できる単位）を返す。 */
@@ -692,24 +706,24 @@ function blockOf(tab, node) {
 }
 
 function hideEditBtn() {
-  editBtn.hidden = true;
+  blockTools.hidden = true;
   editBtnBlock = null;
 }
 
 /** ボタンを部分の右上の余白に置く。文書と一緒に流れるよう、文書のスクロールの箱の中に入れる。 */
 function showEditBtn(tab, block) {
-  if (editBtn.parentElement !== tab.docEl) tab.docEl.append(editBtn);
+  if (blockTools.parentElement !== tab.docEl) tab.docEl.append(blockTools);
   const box = tab.docEl.getBoundingClientRect();
   const r = block.getBoundingClientRect();
-  editBtn.style.top = `${r.top - box.top + tab.docEl.scrollTop}px`;
-  editBtn.style.left = `${r.right - box.left + tab.docEl.scrollLeft + 6}px`;
-  editBtn.hidden = false;
+  blockTools.style.top = `${r.top - box.top + tab.docEl.scrollTop}px`;
+  blockTools.style.left = `${r.right - box.left + tab.docEl.scrollLeft + 6}px`;
+  blockTools.hidden = false;
   editBtnBlock = block;
 }
 
 function onDocPointerMove(e) {
   const tab = activeTab;
-  if (e.target === editBtn || editBtn.contains(e.target)) return;
+  if (blockTools.contains(e.target)) return;
   if (!tab?.mdEl || tab.editing || e.buttons || !canWatch(tab.item)) {
     hideEditBtn();
     return;
@@ -722,18 +736,14 @@ function onDocPointerMove(e) {
   // 部分からボタンへ動かす途中（部分の右の余白）では消さない
   if (editBtnBlock?.isConnected) {
     const r = editBtnBlock.getBoundingClientRect();
-    const b = editBtn.getBoundingClientRect();
-    if (e.clientY >= r.top && e.clientY <= r.bottom && e.clientX >= r.left && e.clientX <= b.right) return;
+    const b = blockTools.getBoundingClientRect();
+    if (e.clientY >= r.top && e.clientY <= Math.max(r.bottom, b.bottom) && e.clientX >= r.left && e.clientX <= b.right) return;
   }
   hideEditBtn();
 }
 
-/** 鉛筆のボタンで、その部分の元の文を入力欄で直す。 */
-async function onEditBtnClick() {
-  const tab = activeTab;
-  const block = editBtnBlock;
-  hideEditBtn();
-  if (!tab?.mdEl || tab.editing || !block?.isConnected || block.parentElement !== tab.mdEl) return;
+/** 書き換えの許可を確かめてから、編集か書き足しの入力欄を開く。 */
+async function beginWriting(tab, open) {
   if (!canWatch(tab.item)) {
     toast("このファイルは書き換えられません");
     return;
@@ -748,24 +758,60 @@ async function onEditBtnClick() {
     toast("編集するには、ファイルの書き換えを許可してください");
     return;
   }
-  if (tab.editing || !block.isConnected || tab !== activeTab) return;
+  if (tab.editing || tab !== activeTab) return;
   window.getSelection()?.removeAllRanges();
-  startEdit(tab, block);
+  open();
 }
 
-function startEdit(tab, block) {
+/** 鉛筆のボタンで、その部分の元の文を入力欄で直す。＋のボタンで、その部分の下に新しい文を書き足す。 */
+function onBlockToolClick(insert) {
+  const tab = activeTab;
+  const block = editBtnBlock;
+  hideEditBtn();
+  if (!tab?.mdEl || tab.editing || !block?.isConnected || block.parentElement !== tab.mdEl) return;
+  beginWriting(tab, () => {
+    if (!block.isConnected) return;
+    if (insert) startInsert(tab, block, insertPointAfter(tab, block));
+    else startEdit(tab, block);
+  });
+}
+
+/** 部分の本体のすぐ後ろの行（後ろの空行は含めない）。 */
+function insertPointAfter(tab, block) {
   const start = tab.lineOffset + Number(block.dataset.l0);
   const end = tab.lineOffset + Number(block.dataset.l1);
-  const source = sliceLines(tab.text, start, end);
-  const { body, tail } = splitTrailingBlank(source);
+  const { body } = splitTrailingBlank(sliceLines(tab.text, start, end));
+  return start + body.split("\n").length;
+}
+
+/** 文の末尾に足すときの行の位置。最後の改行の後ろの空の行を指す。 */
+function endLine(text) {
+  if (text === "") return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+/** 部分が1つも無い文書（空のファイルなど）に、書き始めるボタンを置く。 */
+function addFirstWriteButton(tab, md) {
+  if (!canWatch(tab.item) || md.querySelector(".md-block")) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "write-first-btn";
+  btn.textContent = "文章を書く";
+  btn.addEventListener("click", () => {
+    if (tab.editing) return;
+    beginWriting(tab, () => {
+      if (btn.isConnected) startInsert(tab, btn, endLine(tab.text), true);
+    });
+  });
+  md.append(btn);
+}
+
+function makeEditor(tab, value, label) {
   const area = document.createElement("textarea");
   area.className = "block-editor";
-  area.value = body;
+  area.value = value;
   area.spellcheck = false;
-  area.setAttribute("aria-label", "この部分の Markdown");
-  tab.editing = { block, area, start, end, source, tail, sig: tab.sig, finishing: false };
-  block.replaceWith(area);
-  fitEditor(area);
+  area.setAttribute("aria-label", label);
   area.addEventListener("input", () => fitEditor(area));
   area.addEventListener("keydown", (e) => {
     if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
@@ -775,8 +821,31 @@ function startEdit(tab, block) {
     }
   });
   area.addEventListener("blur", () => finishEdit(tab));
+  return area;
+}
+
+function startEdit(tab, block) {
+  const start = tab.lineOffset + Number(block.dataset.l0);
+  const end = tab.lineOffset + Number(block.dataset.l1);
+  const source = sliceLines(tab.text, start, end);
+  const { body, tail } = splitTrailingBlank(source);
+  const area = makeEditor(tab, body, "この部分の Markdown");
+  tab.editing = { block, area, start, end, source, tail, sig: tab.sig, finishing: false };
+  block.replaceWith(area);
+  fitEditor(area);
   area.focus();
   area.setSelectionRange(0, 0);
+}
+
+/** anchor の下に空の入力欄を開き、閉じたら行 at に差し込む。replace なら anchor を入力欄に置き換える。 */
+function startInsert(tab, anchor, at, replace = false) {
+  const area = makeEditor(tab, "", "足す文の Markdown");
+  area.placeholder = "ここに書く（Esc で閉じて保存）";
+  tab.editing = { block: replace ? anchor : null, area, insert: true, at, sig: tab.sig, finishing: false };
+  if (replace) anchor.replaceWith(area);
+  else anchor.after(area);
+  fitEditor(area);
+  area.focus();
 }
 
 function fitEditor(area) {
@@ -814,10 +883,13 @@ async function finishEdit(tab) {
   const ed = tab.editing;
   if (!ed || ed.finishing) return;
   ed.finishing = true;
-  const next = joinEdited(ed.area.value, ed.tail);
-  if (next === ed.source) {
+  const next = ed.insert
+    ? ed.area.value.replace(/^([ \t]*\r?\n)+/, "").replace(/(\r?\n)+$/, "")
+    : joinEdited(ed.area.value, ed.tail);
+  if (ed.insert ? next.trim() === "" : next === ed.source) {
     tab.editing = null;
-    ed.area.replaceWith(ed.block);
+    if (ed.block) ed.area.replaceWith(ed.block);
+    else ed.area.remove();
     return;
   }
   try {
@@ -837,7 +909,7 @@ async function finishEdit(tab) {
       return;
     }
     const before = tab.text;
-    const text = replaceLines(before, ed.start, ed.end, next);
+    const text = ed.insert ? insertLines(before, ed.at, next) : replaceLines(before, ed.start, ed.end, next);
     const newSig = await writeText(tab.item, text);
     tab.editing = null;
     tab.sig = newSig;
@@ -932,8 +1004,8 @@ themeBtn.addEventListener("click", () => {
 docsEl.addEventListener("click", onDocClick);
 docsEl.addEventListener("pointermove", onDocPointerMove);
 docsEl.addEventListener("pointerleave", hideEditBtn);
-editBtn.addEventListener("pointerdown", (e) => e.preventDefault()); // 選んだ文字を外さない
-editBtn.addEventListener("click", onEditBtnClick);
+editBtn.addEventListener("click", () => onBlockToolClick(false));
+addBtn.addEventListener("click", () => onBlockToolClick(true));
 window.addEventListener("resize", hideEditBtn);
 tabsEl.addEventListener("dragover", onTabDragOver);
 tabsEl.addEventListener("drop", onTabDrop);

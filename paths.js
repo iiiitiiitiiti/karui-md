@@ -86,6 +86,19 @@ export function joinEdited(edited, tail) {
   return body === "" ? "" : body + tail;
 }
 
+/**
+ * 行 at の手前に body を新しい部分として差し込んだ全文。前後の部分とつながらないよう、
+ * 前後が空行でなければ空行を1つずつ足す。ファイルの改行を保つ。
+ */
+export function insertLines(text, at, body) {
+  const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
+  const blank = (k) => k < 0 || k >= lines.length || lines[k].trim() === "";
+  const isEofMark = at === lines.length - 1 && lines[at] === "";
+  const before = at > 0 && !blank(at - 1) ? "\n" : "";
+  const after = at < lines.length && !blank(at) && !isEofMark ? "\n" : "";
+  return replaceLines(text, at, at, before + body + after);
+}
+
 /** 行の範囲 [start, end) を source で置き換えた全文。ファイルの改行（\r\n か \n）を保つ。 */
 export function replaceLines(text, start, end, source) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";

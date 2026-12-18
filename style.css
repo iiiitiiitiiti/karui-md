@@ -283,10 +283,21 @@ button {
   opacity: 1;
 }
 
-/* 部分ごとの編集を始める鉛筆のボタン。本文の右の余白に出し、文字の選択には入らない */
-.block-edit-btn {
+/* 部分ごとの編集と書き足しのボタン。本文の右の余白に縦に並べ、文字の選択には入らない */
+.block-tools {
   position: absolute;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  user-select: none;
+}
+
+.block-tools[hidden] {
+  display: none;
+}
+
+.block-edit-btn {
   display: grid;
   place-items: center;
   width: 28px;
@@ -305,6 +316,18 @@ button {
   color: var(--accent);
 }
 
-.block-edit-btn[hidden] {
-  display: none;
+/* 中身の無い文書で、書き始めるためのボタン */
+.write-first-btn {
+  padding: 8px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-sub);
+  font: inherit;
+  cursor: pointer;
+}
+
+.write-first-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
