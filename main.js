@@ -1,5 +1,6 @@
 import {
   canPickFolder,
+  canRead,
   canWatch,
   droppedFiles,
   ensureWritable,
@@ -10,6 +11,8 @@ import {
   pickFiles,
   pickFolder,
   readText,
+  saveReloadState,
+  takeReloadState,
   writeText,
 } from "./backend.js";
 import {
@@ -660,6 +663,7 @@ function onTabDrop(e) {
   if (i > from) i--;
   tabs.splice(i, 0, moving);
   for (const t of tabs) tabsEl.append(t.tabEl);
+  scheduleSave();
 }
 
 function activate(tab, focusTab = false) {
@@ -673,6 +677,7 @@ function activate(tab, focusTab = false) {
   }
   emptyEl.hidden = Boolean(tab);
   document.title = tab ? `${tab.name} — ${APP_NAME}` : APP_NAME;
+  scheduleSave();
   renderToc();
   updateFolderButton();
   if (tab) {
@@ -698,6 +703,7 @@ async function closeTab(tab) {
   tab.docEl.remove();
   tab.tabEl.remove();
   if (activeTab === tab) activate(tabs[Math.min(i, tabs.length - 1)] ?? null);
+  scheduleSave();
 }
 
 async function findTab(item) {
@@ -749,12 +755,16 @@ async function openFiles(items) {
 }
 
 let scrollFrame = 0;
-function onDocScroll() {
+// 隠れているタブの本文は scrollTop が 0 と読めるので、最後に見えていたときの位置を覚えておく
+const lastScroll = new WeakMap();
+function onDocScroll(e) {
+  lastScroll.set(e.currentTarget, e.currentTarget.scrollTop);
   if (scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
     markCurrentHeading();
   });
+  scheduleSave();
 }
 
 // ---- ほかのアプリで直したら描き直す ----
@@ -1175,6 +1185,85 @@ async function openDialog() {
   }
 }
 
+// ---- 再読み込み（Ctrl+F5 など）の前後 ----
+
+// 窓ごとの印。sessionStorage は再読み込みでは残り、窓を閉じると消える
+const WINDOW_KEY = "karui-md-window";
+const savedWindowId = sessionStorage.getItem(WINDOW_KEY);
+const windowId = savedWindowId ?? crypto.randomUUID();
+sessionStorage.setItem(WINDOW_KEY, windowId);
+let restored = false;
+let saveTimer = 0;
+
+/** 開いているファイルを少し待ってから置く。開き直しが終わるまでは置かない（空で上書きしないため）。 */
+function scheduleSave() {
+  if (!restored) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  if (!restored) return;
+  const files = tabs
+    .filter((t) => canWatch(t.item))
+    .map((t) => ({ item: t.item, scrollTop: t.docEl.hidden ? (lastScroll.get(t.docEl) ?? 0) : t.docEl.scrollTop, active: t === activeTab }));
+  saveReloadState(windowId, { at: Date.now(), files }).catch((err) => console.error(err));
+}
+
+/** フォルダの許可は残さない決まりなので、置くのはファイルだけ。画像を出すには［フォルダを読む］を押し直す。 */
+async function reopenSaved(f) {
+  const tab = await openFile(f.item);
+  if (tab) tab.docEl.scrollTop = f.scrollTop;
+  return tab;
+}
+
+/** 再読み込みの前に開いていたファイルを開き直す。許可が切れていたものは、押して開き直すボタンを出す。 */
+async function restoreAfterReload() {
+  let state = null;
+  try {
+    state = await takeReloadState(savedWindowId);
+  } catch (err) {
+    console.error(err);
+  }
+  try {
+    if (performance.getEntriesByType("navigation")[0]?.type === "reload" && state?.files?.length) await reopenAll(state.files);
+  } finally {
+    restored = true;
+    saveNow();
+  }
+}
+
+async function reopenAll(files) {
+  const waiting = [];
+  let active = null;
+  for (const f of files) {
+    if (!(await canRead(f.item).catch(() => false))) {
+      waiting.push(f);
+      continue;
+    }
+    const tab = await reopenSaved(f);
+    if (f.active) active = tab;
+  }
+  if (active) activate(active);
+  if (waiting.length) offerReopen(waiting);
+}
+
+function offerReopen(files) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "reopen-btn";
+  btn.textContent = `前に開いていたファイルを開く（${files.length}件）`;
+  btn.addEventListener("click", async () => {
+    btn.remove();
+    for (const f of files) {
+      if (await canRead(f.item, true).catch(() => false)) await reopenSaved(f);
+    }
+  });
+  emptyEl.append(btn);
+  if (tabs.length) toast(`${files.length}件のファイルは開き直せませんでした。［開く］から開いてください`);
+}
+
 // ---- 起動 ----
 
 $("openBtn").addEventListener("click", openDialog);
@@ -1208,7 +1297,16 @@ window.addEventListener("drop", onDrop, true);
 applyTheme();
 applyTocVisibility();
 activate(null);
-onLaunchFiles(openFiles);
+// 「アプリで開く」のファイルが再読み込みで届き直しても、開き直しと二重に開かないよう後に回す
+const restoring = restoreAfterReload();
+onLaunchFiles(async (files) => {
+  await restoring;
+  await openFiles(files);
+});
+window.addEventListener("pagehide", saveNow);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveNow();
+});
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch((err) => console.error(err));

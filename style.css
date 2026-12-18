@@ -260,6 +260,8 @@ button {
   inset: 0;
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 12px;
   color: var(--text-sub);
 }
 

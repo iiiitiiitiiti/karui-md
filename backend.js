@@ -102,6 +102,73 @@ try {
   // IndexedDB が使えない環境では残っているものも無い
 }
 
+// ---- 再読み込み（Ctrl+F5 など）の前後で開いていたファイルを引き継ぐ ----
+// 閉じる直前（pagehide）に書くと、書き終わる前にページが消えて残らなかった。そこでタブが変わるたびに
+// IndexedDB へ窓ごとに置き、次に開いたときに自分の窓の分を取り出して消す。
+// 読む許可はタブを全部閉じるまで続くので、再読み込みのあとは聞かれずに読める。
+
+const RELOAD_DB = "karui-md-reload";
+
+function openReloadDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(RELOAD_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("state");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function run(db, mode, fn) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("state", mode);
+    const req = fn(tx.objectStore("state"));
+    tx.oncomplete = () => resolve(req?.result ?? null);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** 窓 id の分として置く。files の item は FileSystemFileHandle だけにする。空なら消す。 */
+export async function saveReloadState(id, state) {
+  const db = await openReloadDb();
+  try {
+    await run(db, "readwrite", (store) => (state.files.length ? store.put(state, id) : store.delete(id)));
+  } finally {
+    db.close();
+  }
+}
+
+const STALE_MS = 24 * 60 * 60 * 1000;
+
+/** 窓 id の分を取り出して消す。閉じた窓の分は残り続けるので、1日より古いものもここで消す。無ければ null。 */
+export async function takeReloadState(id) {
+  const db = await openReloadDb();
+  try {
+    const state = id ? await run(db, "readonly", (store) => store.get(id)) : null;
+    await run(db, "readwrite", (store) => {
+      if (id) store.delete(id);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        if (!(Date.now() - (cur.value?.at ?? 0) < STALE_MS)) cur.delete();
+        cur.continue();
+      };
+      return null;
+    });
+    return state;
+  } finally {
+    db.close();
+  }
+}
+
+/** 読む許可があるか。granted なら聞かずに読める。ask が真なら許可を求める（クリックの中で呼ぶ）。 */
+export async function canRead(handle, ask = false) {
+  const opts = { mode: "read" };
+  if ((await handle.queryPermission?.(opts)) === "granted") return true;
+  return ask && (await handle.requestPermission?.(opts)) === "granted";
+}
+
 /** 書き換えてよいか。まだなら許可を求める（クリックやキー操作の中で呼ぶ）。File は書き換えられない。 */
 export async function ensureWritable(item) {
   if (typeof item.createWritable !== "function") return false;
