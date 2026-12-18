@@ -560,6 +560,40 @@ function openTabMenu(tab, x, y) {
   menu.querySelector("button").focus();
 }
 
+const TAB_GAP = 2; // .tabs の gap と同じ
+
+/**
+ * 右クリックした所のタブを返す。タブの上の余白（タブは帯の上端から少し下がっている）や、
+ * タブとタブの隙間で押したときも、横の位置が重なるか隣り合うタブを選ぶ。
+ */
+function tabAtPoint(e) {
+  const direct = tabs.find((t) => t.tabEl.contains(e.target));
+  if (direct) return direct;
+  let best = null;
+  let bestDist = Infinity;
+  for (const t of tabs) {
+    const r = t.tabEl.getBoundingClientRect();
+    const d = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+    if (d < bestDist) {
+      best = t;
+      bestDist = d;
+    }
+  }
+  return bestDist <= TAB_GAP ? best : null;
+}
+
+if (IS_WINDOWS) {
+  tabsEl.addEventListener("contextmenu", (e) => {
+    const tab = tabAtPoint(e);
+    if (!tab) return;
+    e.preventDefault();
+    const r = tab.tabEl.querySelector(".tab-label").getBoundingClientRect();
+    // キーボード（アプリケーションキー・Shift+F10）で開いたときは座標が 0 になるので、タブの下に出す
+    const fromKey = e.clientX === 0 && e.clientY === 0;
+    openTabMenu(tab, fromKey ? r.left : e.clientX, fromKey ? r.bottom : e.clientY);
+  });
+}
+
 async function askHelper(tab, action) {
   let file;
   try {
@@ -600,15 +634,6 @@ function renderTabButton(tab) {
   close.title = "閉じる";
   close.addEventListener("click", () => closeTab(tab));
   wrap.append(label, close);
-  if (IS_WINDOWS) {
-    wrap.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      const r = label.getBoundingClientRect();
-      // キーボード（アプリケーションキー・Shift+F10）で開いたときは座標が 0 になるので、タブの下に出す
-      const fromKey = e.clientX === 0 && e.clientY === 0;
-      openTabMenu(tab, fromKey ? r.left : e.clientX, fromKey ? r.bottom : e.clientY);
-    });
-  }
   wrap.draggable = true;
   wrap.addEventListener("dragstart", (e) => {
     dragTab = tab;
