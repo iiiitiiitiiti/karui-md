@@ -464,6 +464,83 @@ async function onDocClick(e) {
 
 // ---- タブ ----
 
+// ---- タブの右クリック（Windows だけ） ----
+// ブラウザのアプリはファイルの場所を知れない。そこで Windows に入れた補助（tools/windows）を karuimd: のリンクで呼び、
+// 補助が「最近使った項目」から名前・大きさ・更新日時の一致するファイルを探して、パスのコピーかエクスプローラーでの表示をする。
+
+const IS_WINDOWS = /Windows/.test(navigator.userAgent);
+let tabMenu = null;
+
+function closeTabMenu() {
+  if (!tabMenu) return;
+  tabMenu.remove();
+  tabMenu = null;
+  document.removeEventListener("pointerdown", onMenuOutside, true);
+  window.removeEventListener("blur", closeTabMenu);
+  window.removeEventListener("resize", closeTabMenu);
+}
+
+function onMenuOutside(e) {
+  if (tabMenu && !tabMenu.contains(e.target)) closeTabMenu();
+}
+
+function openTabMenu(tab, x, y) {
+  closeTabMenu();
+  const menu = document.createElement("div");
+  menu.className = "tab-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", `${tab.name} の操作`);
+  for (const [text, action] of [["パスをコピー", "copy"], ["エクスプローラーで開く", "reveal"]]) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.textContent = text;
+    item.addEventListener("click", () => {
+      closeTabMenu();
+      askHelper(tab, action);
+    });
+    menu.append(item);
+  }
+  menu.addEventListener("keydown", (e) => {
+    const items = [...menu.querySelectorAll("button")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeTabMenu();
+      tab.tabEl.querySelector(".tab-label").focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    } else if (e.key === "Tab") {
+      closeTabMenu();
+    }
+  });
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  tabMenu = menu;
+  document.addEventListener("pointerdown", onMenuOutside, true);
+  window.addEventListener("blur", closeTabMenu);
+  window.addEventListener("resize", closeTabMenu);
+  menu.querySelector("button").focus();
+}
+
+async function askHelper(tab, action) {
+  let file;
+  try {
+    file = typeof tab.item.getFile === "function" ? await tab.item.getFile() : tab.item;
+  } catch (err) {
+    console.error(err);
+    toast(`ファイルを読めませんでした: ${tab.name}`);
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = `karuimd:${action}?name=${encodeURIComponent(file.name)}&size=${file.size}&mtime=${file.lastModified}`;
+  link.click();
+  if (action === "copy") toast("パスをコピーしました");
+}
+
 function renderTabButton(tab) {
   const wrap = document.createElement("div");
   wrap.className = "tab";
@@ -489,6 +566,15 @@ function renderTabButton(tab) {
   close.title = "閉じる";
   close.addEventListener("click", () => closeTab(tab));
   wrap.append(label, close);
+  if (IS_WINDOWS) {
+    wrap.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const r = label.getBoundingClientRect();
+      // キーボード（アプリケーションキー・Shift+F10）で開いたときは座標が 0 になるので、タブの下に出す
+      const fromKey = e.clientX === 0 && e.clientY === 0;
+      openTabMenu(tab, fromKey ? r.left : e.clientX, fromKey ? r.bottom : e.clientY);
+    });
+  }
   wrap.draggable = true;
   wrap.addEventListener("dragstart", (e) => {
     dragTab = tab;

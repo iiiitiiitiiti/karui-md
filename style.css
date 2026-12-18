@@ -330,3 +330,34 @@ button {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.tab-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+}
+
+.tab-menu button {
+  padding: 7px 12px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tab-menu button:hover,
+.tab-menu button:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
