@@ -15,16 +15,22 @@ import {
 import {
   bodyLineOffset,
   continueList,
+  indentLines,
   isExternalHref,
   isMarkdownName,
   insertLines,
   joinEdited,
+  makeLink,
+  pasteLink,
+  removeMarker,
   replaceLines,
   resolveRelative,
   safeDecode,
   sliceLines,
   splitFrontMatter,
   splitTrailingBlank,
+  toggleWrap,
+  wrapWith,
 } from "./paths.js";
 import { renderMarkdown } from "./vendor/render.js";
 
@@ -134,10 +140,26 @@ function findById(tab, id) {
   return tab.mdEl.querySelector(`[id="${CSS.escape(id)}"]`);
 }
 
-function renderDoc(tab, text) {
+/** 折りたたみの見出しの文字と、同じ文字の何番目か。描き直しの前後で同じ折りたたみを見つけるのに使う。 */
+function detailsKeys(root) {
+  const seen = new Map();
+  return [...root.querySelectorAll("details")].map((d) => {
+    const label = d.querySelector(":scope > summary")?.textContent.trim() ?? "";
+    const n = seen.get(label) ?? 0;
+    seen.set(label, n + 1);
+    return [`${label}\u0000${n}`, d];
+  });
+}
+
+/**
+ * reopen は編集した部分の折りたたみの開閉（{ start, opens }）。見出しの文字を直しても開いたままにするため、
+ * 同じ行から始まる部分の折りたたみへ順に当てる。
+ */
+function renderDoc(tab, text, reopen = null) {
   const isRedraw = Boolean(tab.mdEl);
   const anchor = isRedraw && !tab.docEl.hidden ? scrollAnchor(tab) : null;
   const scrollTop = tab.docEl.scrollTop;
+  const wasOpen = isRedraw ? new Map(detailsKeys(tab.mdEl).map(([k, d]) => [k, d.open])) : null;
 
   const { front, body } = splitFrontMatter(text);
   const md = document.createElement("article");
@@ -159,6 +181,15 @@ function renderDoc(tab, text) {
   tab.text = text;
   tab.lineOffset = bodyLineOffset(text);
   tab.diagramTheme = null;
+  if (wasOpen) {
+    for (const [k, d] of detailsKeys(md)) if (wasOpen.has(k)) d.open = wasOpen.get(k);
+  }
+  if (reopen?.opens.length) {
+    const block = md.querySelector(`.md-block[data-l0="${reopen.start - tab.lineOffset}"]`);
+    block?.querySelectorAll("details").forEach((d, i) => {
+      if (i < reopen.opens.length) d.open = reopen.opens[i];
+    });
+  }
   if (tab.mdEl) tab.mdEl.replaceWith(md);
   else tab.docEl.append(md);
   if (blockTools.parentElement === tab.docEl) hideEditBtn();
@@ -914,20 +945,52 @@ function makeEditor(tab, value, label) {
       finishEdit(tab);
       return;
     }
-    // 日本語入力の確定の Enter（isComposing・keyCode 229）では続けない
-    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) {
-      const edit = continueList(area.value, area.selectionStart, area.selectionEnd);
-      if (!edit) return;
-      e.preventDefault();
-      replaceInEditor(area, edit);
-    }
+    // 日本語入力の変換中（isComposing・keyCode 229）のキーは入力欄に任せる
+    if (e.isComposing || e.keyCode === 229) return;
+    const edit = editorKeyEdit(area, e);
+    if (!edit) return;
+    e.preventDefault();
+    replaceInEditor(area, edit);
+  });
+  area.addEventListener("paste", (e) => {
+    const edit = pasteLink(area.value, area.selectionStart, area.selectionEnd, e.clipboardData?.getData("text/plain") ?? "");
+    if (!edit) return;
+    e.preventDefault();
+    replaceInEditor(area, edit);
   });
   area.addEventListener("blur", () => finishEdit(tab));
   return area;
 }
 
+const WRAP_KEYS = { "*": ["*", "*"], _: ["_", "_"], "`": ["`", "`"], "~": ["~", "~"], "(": ["(", ")"], "[": ["[", "]"] };
+
+/** 入力欄のキー操作に当たる差し替え。当たらなければ null。 */
+function editorKeyEdit(area, e) {
+  const v = area.value;
+  const s = area.selectionStart;
+  const t = area.selectionEnd;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === "Tab" && !mod && !e.altKey) {
+    // 何も変わらなくても、Tab で入力欄から出ないようにする（出るのは Esc）
+    e.preventDefault();
+    return indentLines(v, s, t, e.shiftKey);
+  }
+  if (e.altKey) return null;
+  if (e.key === "Enter" && !mod && !e.shiftKey) return continueList(v, s, t);
+  if (e.key === "Backspace" && !mod && !e.shiftKey) return removeMarker(v, s, t);
+  if (mod && !e.shiftKey) {
+    const key = e.key.toLowerCase();
+    if (key === "b") return toggleWrap(v, s, t, "**");
+    if (key === "i") return toggleWrap(v, s, t, "*");
+    if (key === "k") return makeLink(v, s, t);
+    return null;
+  }
+  if (!mod && s !== t && WRAP_KEYS[e.key]) return wrapWith(v, s, t, ...WRAP_KEYS[e.key]);
+  return null;
+}
+
 /** 入力欄の [from, to) を text に替える。Ctrl+Z で戻せるよう、できれば入力と同じ扱いで入れる。 */
-function replaceInEditor(area, { from, to, text }) {
+function replaceInEditor(area, { from, to, text, selStart, selEnd }) {
   area.focus();
   area.setSelectionRange(from, to);
   const ok = text === "" ? from === to || document.execCommand("delete") : document.execCommand("insertText", false, text);
@@ -935,6 +998,7 @@ function replaceInEditor(area, { from, to, text }) {
     area.setRangeText(text, from, to, "end");
     fitEditor(area);
   }
+  if (selStart !== undefined) area.setSelectionRange(selStart, selEnd);
 }
 
 function startEdit(tab, block) {
@@ -1018,6 +1082,7 @@ async function finishEdit(tab) {
       tab.sig = sig;
       tab.pendingSig = null;
       tab.undo = null;
+      putBackBlock(ed);
       if (tabs.includes(tab)) renderDoc(tab, latest);
       return;
     }
@@ -1028,14 +1093,22 @@ async function finishEdit(tab) {
     tab.sig = newSig;
     tab.pendingSig = null;
     tab.undo = before;
-    if (tabs.includes(tab)) renderDoc(tab, text);
+    const opens = ed.block && !ed.insert ? [...ed.block.querySelectorAll("details")].map((d) => d.open) : [];
+    putBackBlock(ed);
+    if (tabs.includes(tab)) renderDoc(tab, text, { start: ed.start, opens });
   } catch (err) {
     console.error(err);
     const copied = await copyText(next);
     toast(copied ? "保存できませんでした。直した文はコピーしてあります" : "保存できませんでした");
     tab.editing = null;
+    putBackBlock(ed);
     if (tabs.includes(tab)) renderDoc(tab, tab.text);
   }
+}
+
+/** 入力欄を元の部分に戻す。描き直す前に戻しておくと、ほかの折りたたみと同じく開閉を引き継げる。 */
+function putBackBlock(ed) {
+  if (ed.block && ed.area.isConnected) ed.area.replaceWith(ed.block);
 }
 
 /** 直前の1回の編集を戻す。そのあとほかのアプリで変わっていたら戻さない。 */

@@ -109,10 +109,29 @@ export function replaceLines(text, start, end, source) {
   return lines.join("\n");
 }
 
+// ---- 入力欄のキー操作 ----
+// どの関数も差し替え { from, to, text } を返す（[from, to) を text に替える）。
+// selStart・selEnd があれば、差し替えたあとの選択の範囲。何もしないときは null。
+
+const ITEM_RE = /^([ \t]*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
+const QUOTE_RE = /^(?:[ \t]*>[ \t]?)*/;
+const URL_RE = /^https?:\/\/\S+$/;
+
+/** 行の先頭の引用の印（> ）とリストの印。どちらも無ければ null。 */
+function linePrefix(line) {
+  const quote = QUOTE_RE.exec(line)[0];
+  const m = ITEM_RE.exec(line.slice(quote.length));
+  if (m) {
+    const marker = m[2] ?? `${Number(m[3]) + 1}${m[4]}`;
+    return { quote, item: m, length: quote.length + m[0].length, next: `${quote}${m[1]}${marker}${m[5]}${m[6] ? "[ ] " : ""}` };
+  }
+  if (quote) return { quote, item: null, length: quote.length, next: quote };
+  return null;
+}
+
 /**
- * 入力欄で Enter を押したときのリストの続き。箇条書き・番号付き・チェックボックスの行なら、
- * 次の行に同じ字下げと次の印を入れる差し替えを返す（{ from, to, text }：[from, to) を text に替える）。
- * 印だけで中身の無い行なら、その印を消してリストを終える。リストの行でなければ null。
+ * Enter を押したときのリストと引用の続き。箇条書き・番号付き・チェックボックス・引用の行なら、
+ * 次の行に同じ字下げと次の印を入れる。印だけで中身の無い行なら、その印を消してリストや引用を終える。
  */
 export function continueList(value, start, end) {
   const lineStart = value.lastIndexOf("\n", start - 1) + 1;
@@ -120,11 +139,154 @@ export function continueList(value, start, end) {
   if (lineEnd === -1) lineEnd = value.length;
   if (value.slice(lineStart, end).includes("\n")) return null;
   const line = value.slice(lineStart, lineEnd).replace(/\r$/, "");
-  const m = /^([ \t]*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/.exec(line);
-  if (!m || start - lineStart < m[0].length) return null;
-  const before = value.slice(lineStart + m[0].length, start);
+  const p = linePrefix(line);
+  if (!p || start - lineStart < p.length) return null;
+  const before = value.slice(lineStart + p.length, start);
   const after = value.slice(end, lineStart + line.length);
-  if (before.trim() === "" && after.trim() === "") return { from: lineStart, to: lineStart + line.length, text: "" };
-  const marker = m[2] ?? `${Number(m[3]) + 1}${m[4]}`;
-  return { from: start, to: end, text: `\n${m[1]}${marker}${m[5]}${m[6] ? "[ ] " : ""}` };
+  if (before.trim() === "" && after.trim() === "") {
+    // 引用の中のリストは、リストだけ終えて引用は続ける
+    return { from: lineStart, to: lineStart + line.length, text: p.item ? p.quote : "" };
+  }
+  return { from: start, to: end, text: `\n${p.next}` };
+}
+
+/** 印だけの行の末尾で Backspace を押したら、印をまとめて消す。字下げと引用の印は残す。 */
+export function removeMarker(value, start, end) {
+  if (start !== end) return null;
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  let lineEnd = value.indexOf("\n", start);
+  if (lineEnd === -1) lineEnd = value.length;
+  const line = value.slice(lineStart, lineEnd);
+  const p = linePrefix(line);
+  if (!p?.item || line.length !== p.length || start !== lineEnd) return null;
+  return { from: lineStart, to: lineEnd, text: p.quote + p.item[1] };
+}
+
+const leadOf = (line) => /^[ \t]*/.exec(line)[0];
+
+/** done の末尾から上へ、字下げが indent のリストの行を探す。浅い行に当たったら諦める。 */
+function findItemAt(done, indent) {
+  for (let j = done.length - 1; j >= 0; j--) {
+    const l = done[j];
+    if (l.trim() === "") continue;
+    const w = leadOf(l).length;
+    if (w > indent) continue;
+    return w === indent ? ITEM_RE.exec(l) : null;
+  }
+  return null;
+}
+
+/** done の末尾から上へ、字下げが indent より浅いリストの行（親の項目）を探す。 */
+function findParent(done, indent) {
+  for (let j = done.length - 1; j >= 0; j--) {
+    const l = done[j];
+    if (l.trim() === "") continue;
+    const w = leadOf(l).length;
+    if (w < indent) return ITEM_RE.exec(l);
+  }
+  return null;
+}
+
+/** リストの行の字下げを newIndent に替える。番号付きなら、新しい段の前の項目に続く番号にする。 */
+function moveItem(m, line, newIndent, done, outdent) {
+  const rest = line.slice(m[1].length);
+  if (!m[3]) return " ".repeat(newIndent) + rest;
+  const prev = findItemAt(done, newIndent);
+  let num = Number(m[3]);
+  if (prev?.[3]) num = Number(prev[3]) + 1;
+  else if (!outdent) num = 1;
+  return " ".repeat(newIndent) + rest.replace(/^\d{1,9}/, String(num));
+}
+
+/**
+ * Tab と Shift+Tab。選んだ行（選んでいなければカーソルの行）の字下げを1段深くする・戻す。
+ * リストの行は、1つ上の同じ段の項目の中へ入れる・親の項目と同じ段へ戻す。
+ * リストでない行でカーソルだけなら、カーソルの位置に空白を2つ入れる。
+ */
+export function indentLines(value, start, end, outdent) {
+  const from = value.lastIndexOf("\n", start - 1) + 1;
+  const last = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  let to = value.indexOf("\n", last);
+  if (to === -1) to = value.length;
+  const lines = value.slice(from, to).split("\n");
+  if (!outdent && start === end && !ITEM_RE.test(lines[0])) {
+    return { from: start, to: end, text: "  ", selStart: start + 2, selEnd: start + 2 };
+  }
+  const done = value.slice(0, from).split("\n");
+  done.pop();
+  const out = lines.map((line) => {
+    let next = line;
+    const lead = leadOf(line);
+    const m = ITEM_RE.exec(line);
+    if (line.trim() === "") next = line;
+    else if (lead.includes("\t")) next = outdent ? line.slice(1) : `\t${line}`;
+    else if (m) {
+      const own = lead.length;
+      const width = (m[2] ?? m[3] + m[4]).length + m[5].length;
+      let indent;
+      if (outdent) {
+        const parent = findParent(done, own);
+        indent = parent ? parent[1].length : Math.max(0, own - width);
+      } else {
+        const sibling = findItemAt(done, own);
+        indent = sibling ? own + (sibling[2] ?? sibling[3] + sibling[4]).length + sibling[5].length : own + width;
+      }
+      next = indent === own ? line : moveItem(m, line, indent, done, outdent);
+    } else next = outdent ? line.slice(Math.min(2, lead.length)) : `  ${line}`;
+    done.push(next);
+    return next;
+  });
+  if (out.every((l, i) => l === lines[i])) return null;
+  const firstDelta = out[0].length - lines[0].length;
+  const total = out.join("\n").length - (to - from);
+  const selStart = Math.min(Math.max(from, start + firstDelta), from + out[0].length);
+  const selEnd = start === end ? selStart : Math.max(selStart, end + total);
+  return { from, to, text: out.join("\n"), selStart, selEnd };
+}
+
+/** 前後に続く * の数。i から dir（-1 は前・1 は後ろ）の向きに数える。 */
+function starRun(text, i, dir) {
+  let k = 0;
+  while (text[dir < 0 ? i - 1 - k : i + k] === "*") k++;
+  return k;
+}
+
+/** 太字（**）・斜体（*）を付ける・外す。選んでいなければ印の対を入れて、間にカーソルを置く。 */
+export function toggleWrap(value, start, end, mark) {
+  const sel = value.slice(start, end);
+  const n = mark.length;
+  const isOn = (k) => (mark === "**" ? k >= 2 : k % 2 === 1);
+  if (start !== end) {
+    const outside = Math.min(starRun(value, start, -1), starRun(value, end, 1));
+    if (isOn(outside)) return { from: start - n, to: end + n, text: sel, selStart: start - n, selEnd: end - n };
+    const inside = Math.min(starRun(sel, 0, 1), starRun(sel, sel.length, -1));
+    if (sel.length > 2 * n && isOn(inside)) {
+      const inner = sel.slice(n, sel.length - n);
+      return { from: start, to: end, text: inner, selStart: start, selEnd: start + inner.length };
+    }
+  }
+  return { from: start, to: end, text: mark + sel + mark, selStart: start + n, selEnd: end + n };
+}
+
+/** 選んだ文字を open と close で囲む。( や [ を打ったときに使う。 */
+export function wrapWith(value, start, end, open, close) {
+  const sel = value.slice(start, end);
+  return { from: start, to: end, text: open + sel + close, selStart: start + open.length, selEnd: end + open.length };
+}
+
+/** Ctrl+K。選んだ文字をリンクの文字にし、カーソルをリンク先の欄に置く。URL を選んでいたら、リンクの文字の欄に置く。 */
+export function makeLink(value, start, end) {
+  const sel = value.slice(start, end);
+  if (URL_RE.test(sel)) return { from: start, to: end, text: `[](${sel})`, selStart: start + 1, selEnd: start + 1 };
+  const at = start + sel.length + (sel ? 3 : 1);
+  return { from: start, to: end, text: `[${sel}]()`, selStart: at, selEnd: at };
+}
+
+/** 文字を選んで URL を貼ったら、選んだ文字をその URL へのリンクにする。 */
+export function pasteLink(value, start, end, pasted) {
+  const sel = value.slice(start, end);
+  const url = pasted.trim();
+  if (start === end || sel.includes("\n") || /^https?:\/\//.test(sel) || !URL_RE.test(url)) return null;
+  const text = `[${sel}](${url})`;
+  return { from: start, to: end, text, selStart: start + text.length, selEnd: start + text.length };
 }
